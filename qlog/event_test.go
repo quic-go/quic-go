@@ -120,21 +120,21 @@ func TestVersionInformation(t *testing.T) {
 	name, ev := testEventEncoding(t, &VersionInformation{ChosenVersion: 0x1337})
 
 	require.Equal(t, "quic:version_information", name)
-	require.JSONEq(t, `{"chosen_version": "1337"}`, ev)
+	require.JSONEq(t, `{"chosen_version": {"value": "00001337"}}`, ev)
 }
 
 func TestVersionInformationWithNegotiation(t *testing.T) {
 	name, ev := testEventEncoding(t, &VersionInformation{
 		ChosenVersion:  0x1337,
-		ClientVersions: []Version{1, 2, 3},
-		ServerVersions: []Version{4, 5, 6},
+		ClientVersions: []Version{protocol.Version1, protocol.Version2},
+		ServerVersions: []Version{0x1a2a3a4a, 6},
 	})
 
 	require.Equal(t, "quic:version_information", name)
 	require.JSONEq(t, `{
-		"chosen_version": "1337",
-		"client_versions": ["1", "2", "3"],
-		"server_versions": ["4", "5", "6"]
+		"chosen_version": {"value": "00001337"},
+		"client_versions": [{"value": "00000001", "name": "v1"}, {"value": "6b3343cf", "name": "v2"}],
+		"server_versions": [{"value": "1a2a3a4a", "name": "reserved"}, {"value": "00000006"}]
 	}`, ev)
 }
 
@@ -479,7 +479,7 @@ func TestPacketSent(t *testing.T) {
 		"header": {
 			"packet_type": "handshake",
 			"packet_number": 1337,
-			"version": "1",
+			"version": {"value": "00000001", "name": "v1"},
 			"scid": "04030201",
 			"dcid": "0102030405060708"
 		},
@@ -559,7 +559,7 @@ func TestPacketReceived(t *testing.T) {
 		"header": {
 			"packet_type": "initial",
 			"packet_number": 1337,
-			"version": "1",
+			"version": {"value": "00000001", "name": "v1"},
 			"scid": "04030201",
 			"dcid": "0102030405060708",
 			"token": {"raw": {"data": "deadbeef"}}
@@ -639,7 +639,7 @@ func TestPacketReceivedRetry(t *testing.T) {
 	require.JSONEq(t, `{
 		"header": {
 			"packet_type": "retry",
-			"version": "1",
+			"version": {"value": "00000001", "name": "v1"},
 			"scid": "04030201",
 			"dcid": "0102030405060708",
 			"token": {"raw": {"data": "deadbeef"}}
@@ -664,7 +664,7 @@ func TestVersionNegotiationReceived(t *testing.T) {
 			"scid": "04030201",
 			"dcid": "0102030405060708"
 		},
-		"supported_versions": ["deadbeef", "decafbad"]
+		"supported_versions": [{"value": "deadbeef"}, {"value": "decafbad"}]
 	}`, ev)
 }
 
