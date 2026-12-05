@@ -32,6 +32,8 @@ type codelQueue struct {
 	dropping       bool
 }
 
+var _ aqm = &codelQueue{}
+
 func newCodelQueue(mtu int) *codelQueue {
 	return &codelQueue{mtu: mtu}
 }
