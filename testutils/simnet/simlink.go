@@ -22,6 +22,93 @@ type LinkSettings struct {
 	Bandwidth int
 }
 
+// bottleneck sends the packets from a CoDel queue at the link's bandwidth.
+// The packet due to leave at time t leaves the queue before packets that arrive at t are enqueued,
+// no matter which goroutine runs first.
+type bottleneck struct {
+	bandwidth int
+	send      func(Packet)
+
+	mu        sync.Mutex
+	queue     *codelQueue
+	closed    bool
+	newPacket chan struct{}
+	// the dequeued packet that Run hasn't picked up yet
+	next *Packet
+	// when the link has sent the last dequeued packet
+	freeAt time.Time
+}
+
+func newBottleneck(s LinkSettings, send func(Packet)) *bottleneck {
+	return &bottleneck{
+		bandwidth: s.Bandwidth,
+		send:      send,
+		queue:     newCodelQueue(s.MTU),
+		newPacket: make(chan struct{}, 1),
+	}
+}
+
+// Enqueue adds p to the queue.
+func (b *bottleneck) Enqueue(p Packet) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if b.closed {
+		return
+	}
+	now := time.Now()
+	b.depart(now)
+	b.queue.Enqueue(p, now)
+
+	select {
+	case b.newPacket <- struct{}{}:
+	default:
+	}
+}
+
+// Run sends the packets, one at a time, until Close is called.
+func (b *bottleneck) Run() {
+	for {
+		b.mu.Lock()
+		if b.closed {
+			b.mu.Unlock()
+			return
+		}
+		b.depart(time.Now())
+		p := b.next
+		b.next = nil
+		freeAt := b.freeAt
+		b.mu.Unlock()
+
+		if p == nil {
+			<-b.newPacket
+			continue
+		}
+		time.Sleep(time.Until(freeAt))
+		b.send(*p)
+	}
+}
+
+// Close stops Run.
+func (b *bottleneck) Close() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.closed = true
+	close(b.newPacket)
+}
+
+// depart dequeues the next packet if the link is free.
+func (b *bottleneck) depart(now time.Time) {
+	if b.next != nil || now.Before(b.freeAt) {
+		return
+	}
+	b.next = b.queue.Dequeue(now)
+	if b.next != nil {
+		b.freeAt = now.Add(time.Duration(len(b.next.Data)*8) * time.Second / time.Duration(b.bandwidth))
+	}
+}
+
 // SimulatedLink simulates a bidirectional network link with variable latency and MTU constraints
 type SimulatedLink struct {
 	// Internal state for lifecycle management
@@ -31,8 +118,8 @@ type SimulatedLink struct {
 	downstreamQueue *queue
 	upstreamQueue   *queue
 	// nil if the bandwidth is infinite
-	downstreamCodel *codelQueue
-	upstreamCodel   *codelQueue
+	downstreamBottleneck *bottleneck
+	upstreamBottleneck   *bottleneck
 
 	// Configuration for link characteristics
 	UplinkSettings   LinkSettings
@@ -72,36 +159,24 @@ func (l *SimulatedLink) Start() {
 	l.downstreamQueue = newQueue()
 	l.upstreamQueue = newQueue()
 	if l.DownlinkSettings.Bandwidth > 0 {
-		l.downstreamCodel = newCodelQueue(l.DownlinkSettings.MTU)
-		l.wg.Go(func() { transmit(l.downstreamCodel, l.DownlinkSettings.Bandwidth, l.enqueueDownstream) })
+		l.downstreamBottleneck = newBottleneck(l.DownlinkSettings, l.enqueueDownstream)
+		l.wg.Go(l.downstreamBottleneck.Run)
 	}
 	if l.UplinkSettings.Bandwidth > 0 {
-		l.upstreamCodel = newCodelQueue(l.UplinkSettings.MTU)
-		l.wg.Go(func() { transmit(l.upstreamCodel, l.UplinkSettings.Bandwidth, l.enqueueUpstream) })
+		l.upstreamBottleneck = newBottleneck(l.UplinkSettings, l.enqueueUpstream)
+		l.wg.Go(l.upstreamBottleneck.Run)
 	}
 
 	l.wg.Go(func() { l.backgroundDownlink() })
 	l.wg.Go(func() { l.backgroundUplink() })
 }
 
-// transmit sends the packets from q one at a time, at the given bandwidth.
-func transmit(q *codelQueue, bandwidth int, send func(Packet)) {
-	for {
-		p, err := q.Dequeue()
-		if err != nil {
-			return
-		}
-		time.Sleep(time.Duration(len(p.Data)*8) * time.Second / time.Duration(bandwidth))
-		send(p)
-	}
-}
-
 func (l *SimulatedLink) Close() error {
-	if l.downstreamCodel != nil {
-		l.downstreamCodel.Close()
+	if l.downstreamBottleneck != nil {
+		l.downstreamBottleneck.Close()
 	}
-	if l.upstreamCodel != nil {
-		l.upstreamCodel.Close()
+	if l.upstreamBottleneck != nil {
+		l.upstreamBottleneck.Close()
 	}
 	l.downstreamQueue.Close()
 	l.upstreamQueue.Close()
@@ -143,8 +218,8 @@ func (l *SimulatedLink) SendPacket(p Packet) error {
 		return nil
 	}
 
-	if l.upstreamCodel != nil {
-		l.upstreamCodel.Enqueue(p)
+	if l.upstreamBottleneck != nil {
+		l.upstreamBottleneck.Enqueue(p)
 		return nil
 	}
 	l.enqueueUpstream(p)
@@ -165,8 +240,8 @@ func (l *SimulatedLink) RecvPacket(p Packet) {
 		return
 	}
 
-	if l.downstreamCodel != nil {
-		l.downstreamCodel.Enqueue(p)
+	if l.downstreamBottleneck != nil {
+		l.downstreamBottleneck.Enqueue(p)
 		return
 	}
 	l.enqueueDownstream(p)
