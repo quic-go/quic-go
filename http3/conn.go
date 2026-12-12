@@ -45,7 +45,8 @@ type rawConn struct {
 	rcvdQPACKDecoderStr atomic.Bool
 	controlStrHandler   func(*quic.ReceiveStream, *frameParser) // is called *after* the SETTINGS frame was parsed
 
-	// onStreamsEmpty is called without holding any locks, so a new stream might have been tracked since.
+	// onStreamsEmpty is called without holding any locks after the last stream was cleared.
+	// A new stream might be tracked before it runs.
 	onStreamsEmpty func()
 
 	settings         *Settings
