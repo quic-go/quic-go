@@ -3836,9 +3836,18 @@ func testConnectionMigration(t *testing.T, enabled bool) {
 		t.Fatal("timeout")
 	}
 
+	// closing the path retires its connection ID
+	retired := make(chan struct{})
+	tc.connRunner.EXPECT().RemoveResetToken(gomock.Any()).Do(func(protocol.StatelessResetToken) { close(retired) })
+	require.NoError(t, path.Close())
+	select {
+	case <-retired:
+	case <-time.After(time.Second):
+		t.Fatal("timeout")
+	}
+
 	// teardown
 	tc.connRunner.EXPECT().Remove(gomock.Any()).AnyTimes()
-	tc.connRunner.EXPECT().RemoveResetToken(gomock.Any()).MaxTimes(1)
 	tc.conn.destroy(nil)
 	select {
 	case <-errChan:
