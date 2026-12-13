@@ -3237,6 +3237,11 @@ func (c *Conn) recordStreamPriorityUpdated(id protocol.StreamID, urgency int8, i
 	}
 }
 
+func (c *Conn) supportsResetStreamAt() bool {
+	p := c.peerParams.Load()
+	return p != nil && p.EnableResetStreamAt
+}
+
 // SendDatagram sends a message using a QUIC datagram, as specified in RFC 9221,
 // if the peer enabled datagram support.
 // There is no delivery guarantee for DATAGRAM frames, they are not retransmitted if lost.

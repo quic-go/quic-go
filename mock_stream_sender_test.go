@@ -292,6 +292,44 @@ func (c *MockStreamSenderrecordStreamPriorityUpdatedCall) DoAndReturn(f func(pro
 	return c
 }
 
+// supportsResetStreamAt mocks base method.
+func (m *MockStreamSender) supportsResetStreamAt() bool {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "supportsResetStreamAt")
+	ret0, _ := ret[0].(bool)
+	return ret0
+}
+
+// supportsResetStreamAt indicates an expected call of supportsResetStreamAt.
+func (mr *MockStreamSenderMockRecorder) supportsResetStreamAt() *MockStreamSendersupportsResetStreamAtCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "supportsResetStreamAt", reflect.TypeOf((*MockStreamSender)(nil).supportsResetStreamAt))
+	return &MockStreamSendersupportsResetStreamAtCall{Call: call}
+}
+
+// MockStreamSendersupportsResetStreamAtCall wrap *gomock.Call
+type MockStreamSendersupportsResetStreamAtCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockStreamSendersupportsResetStreamAtCall) Return(arg0 bool) *MockStreamSendersupportsResetStreamAtCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockStreamSendersupportsResetStreamAtCall) Do(f func() bool) *MockStreamSendersupportsResetStreamAtCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockStreamSendersupportsResetStreamAtCall) DoAndReturn(f func() bool) *MockStreamSendersupportsResetStreamAtCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // updateStreamPriority mocks base method.
 func (m *MockStreamSender) updateStreamPriority(arg0 protocol.StreamID) {
 	m.ctrl.T.Helper()
