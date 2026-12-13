@@ -18,7 +18,7 @@ type bottleneck struct {
 	newPacket chan struct{}
 	// the dequeued packet that Run hasn't picked up yet
 	next *Packet
-	// when the link has sent the last dequeued packet
+	// when the link finishes sending the last dequeued packet and can send the next one
 	freeAt time.Time
 }
 
