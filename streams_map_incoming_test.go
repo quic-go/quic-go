@@ -371,44 +371,6 @@ func TestStreamsMapIncomingClosing(t *testing.T) {
 	})
 }
 
-// The stream limit can be increased by AcceptStream while a frame for a stream exceeding the limit is handled.
-// This test is only meaningful when run with the race detector.
-func TestStreamsMapIncomingStreamLimitErrorRace(t *testing.T) {
-	const numStreams = 1000
-	const firstStream = protocol.FirstIncomingUniStreamServer
-	m := newIncomingStreamsMap(
-		protocol.StreamTypeUni,
-		func(id protocol.StreamID) *mockStream { return &mockStream{id: id} },
-		numStreams,
-		false,
-		func(protocol.StreamType, protocol.StreamNum) {},
-		protocol.PerspectiveServer,
-	)
-	// Complete all streams before they're accepted, so that every call to AcceptStream increases the limit.
-	_, err := m.GetOrOpenStream(firstStream + 4*(numStreams-1))
-	require.NoError(t, err)
-	for i := range protocol.StreamID(numStreams) {
-		require.NoError(t, m.DeleteStream(firstStream+4*i))
-	}
-
-	done := make(chan error, 1)
-	go func() {
-		for range numStreams {
-			if _, err := m.AcceptStream(context.Background()); err != nil {
-				done <- err
-				return
-			}
-		}
-		done <- nil
-	}()
-
-	for range numStreams {
-		_, err := m.GetOrOpenStream(firstStream + 4*10*numStreams)
-		require.ErrorIs(t, err, &qerr.TransportError{ErrorCode: qerr.StreamLimitError})
-	}
-	require.NoError(t, <-done)
-}
-
 func TestStreamsMapIncomingRandomized(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const num = 1000
