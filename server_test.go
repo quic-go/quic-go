@@ -8,6 +8,7 @@ import (
 	"net"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/quic-go/quic-go/internal/handshake"
@@ -223,9 +224,13 @@ func TestListenAddr(t *testing.T) {
 	require.Error(t, err)
 	require.IsType(t, &net.OpError{}, err)
 
-	ln, err := ListenAddr("127.0.0.1:0", &tls.Config{}, &Config{})
-	require.NoError(t, err)
-	defer ln.Close()
+	// Listener.Close returns before the Transport's goroutines exit.
+	// synctest.Test waits for them, so they don't leak into other tests.
+	synctest.Test(t, func(t *testing.T) {
+		ln, err := ListenAddr("127.0.0.1:0", &tls.Config{}, &Config{})
+		require.NoError(t, err)
+		ln.Close()
+	})
 }
 
 func TestServerPacketDropping(t *testing.T) {
