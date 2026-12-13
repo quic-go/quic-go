@@ -51,6 +51,7 @@ type SendStream struct {
 	shutdownErr            error
 	resetErr               *StreamError
 	queuedResetStreamFrame *wire.ResetStreamFrame
+	queuedBlockedFrame     *wire.StreamDataBlockedFrame
 
 	dataForWriting []byte // during a Write() call, this slice is the part of p that still needs to be sent out
 
@@ -345,25 +346,40 @@ func (s *SendStream) canBufferStreamFrame() bool {
 
 // popStreamFrame returns the next STREAM frame that is supposed to be sent on this stream
 // maxBytes is the maximum length this frame (including frame header) will have.
-func (s *SendStream) popStreamFrame(maxBytes protocol.ByteCount, v protocol.Version) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame, sendState) {
+// If the stream just became blocked on flow control, it also returns a STREAM_DATA_BLOCKED frame,
+// if both frames fit into maxBytes. Otherwise, it sends the STREAM_DATA_BLOCKED frame in the next packet.
+func (s *SendStream) popStreamFrame(maxBytes protocol.ByteCount, v protocol.Version) (ackhandler.StreamFrame, ackhandler.Frame, sendState) {
 	s.mutex.Lock()
 	f, blocked, hasMoreData := s.popNewStreamFrameForPacket(maxBytes, v)
 	if f != nil {
 		s.numOutstandingFrames++
+		maxBytes -= f.Length(v)
 	}
 	state := sendStateIdle
 	if hasMoreData && blocked == nil {
 		state = s.sendState()
 	}
+	queueBlocked := blocked != nil && blocked.Length(v) > maxBytes
+	if queueBlocked {
+		s.queuedBlockedFrame = blocked
+		blocked = nil
+	}
 	s.mutex.Unlock()
 
+	if queueBlocked {
+		s.sender.onHasStreamControlFrame(s.streamID, s)
+	}
+	var blockedFrame ackhandler.Frame
+	if blocked != nil {
+		blockedFrame = ackhandler.Frame{Frame: blocked, Handler: (*sendStreamDataBlockedHandler)(s)}
+	}
 	if f == nil {
-		return ackhandler.StreamFrame{}, blocked, state
+		return ackhandler.StreamFrame{}, blockedFrame, state
 	}
 	return ackhandler.StreamFrame{
 		Frame:   f,
 		Handler: (*sendStreamAckHandler)(s),
-	}, blocked, state
+	}, blockedFrame, state
 }
 
 // sendState is called after popping a frame, if the stream might have more to send.
@@ -760,6 +776,8 @@ func (s *SendStream) updateSendWindow(limit protocol.ByteCount) {
 		s.mutex.Unlock()
 		return
 	}
+	// The stream is no longer blocked on the limit of a queued STREAM_DATA_BLOCKED frame.
+	s.queuedBlockedFrame = nil
 	hasStreamData := s.dataForWriting != nil || s.nextFrame != nil
 	s.mutex.Unlock()
 	if hasStreamData {
@@ -807,6 +825,14 @@ func (s *SendStream) getControlFrame(monotime.Time) (_ ackhandler.Frame, ok, has
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 
+	if s.queuedBlockedFrame != nil {
+		f := ackhandler.Frame{
+			Frame:   s.queuedBlockedFrame,
+			Handler: (*sendStreamDataBlockedHandler)(s),
+		}
+		s.queuedBlockedFrame = nil
+		return f, true, s.queuedResetStreamFrame != nil
+	}
 	if s.queuedResetStreamFrame == nil {
 		return ackhandler.Frame{}, false, false
 	}
@@ -1022,6 +1048,25 @@ func (s *sendStreamResetStreamHandler) OnLost(f wire.Frame) {
 	}
 	s.queuedResetStreamFrame = rsf
 	s.numOutstandingFrames--
+	s.mutex.Unlock()
+	s.sender.onHasStreamControlFrame(s.streamID, (*SendStream)(s))
+}
+
+type sendStreamDataBlockedHandler SendStream
+
+var _ ackhandler.FrameHandler = &sendStreamDataBlockedHandler{}
+
+func (s *sendStreamDataBlockedHandler) OnAcked(wire.Frame) {}
+
+// OnLost queues the frame again, unless the peer increased the limit since.
+func (s *sendStreamDataBlockedHandler) OnLost(f wire.Frame) {
+	sdb := f.(*wire.StreamDataBlockedFrame)
+	s.mutex.Lock()
+	if sdb.MaximumStreamData != s.flowController.SendWindow() {
+		s.mutex.Unlock()
+		return
+	}
+	s.queuedBlockedFrame = sdb
 	s.mutex.Unlock()
 	s.sender.onHasStreamControlFrame(s.streamID, (*SendStream)(s))
 }

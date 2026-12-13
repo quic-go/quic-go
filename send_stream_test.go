@@ -295,7 +295,7 @@ func TestSendStreamTryWriteAllFlowControlBlocked(t *testing.T) {
 		&wire.StreamFrame{StreamID: streamID, Data: []byte("foo"), DataLenPresent: true},
 		frame.Frame,
 	)
-	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 3}, blocked)
+	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 3}, blocked.Frame)
 }
 
 func TestSendStreamTryWriteAllAfterBufferedWrite(t *testing.T) {
@@ -904,21 +904,53 @@ func TestSendStreamFlowControlBlocked(t *testing.T) {
 		&wire.StreamFrame{StreamID: streamID, Data: []byte("foo"), DataLenPresent: true},
 		frame.Frame,
 	)
-	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 3}, blocked)
+	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 3}, blocked.Frame)
 
+	// a lost frame is sent again while the stream is blocked on the same limit
+	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
+	blocked.Handler.OnLost(blocked.Frame)
+	cf, ok, _ := str.getControlFrame(monotime.Now())
+	require.True(t, ok)
+	require.Equal(t, blocked, cf)
+	// once the peer increases the limit, neither a queued nor a lost frame is sent again
+	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
+	blocked.Handler.OnLost(blocked.Frame)
 	mockSender.EXPECT().onHasStreamData(streamID, str)
 	str.updateSendWindow(10)
+	blocked.Handler.OnLost(blocked.Frame)
+
 	frame, blocked, state = str.popStreamFrame(protocol.MaxByteCount, protocol.Version1)
 	require.EqualExportedValues(t,
 		&wire.StreamFrame{StreamID: streamID, Offset: 3, Data: []byte("bar"), DataLenPresent: true},
 		frame.Frame,
 	)
-	require.Nil(t, blocked)
+	require.Nil(t, blocked.Frame)
 	require.Equal(t, sendStateIdle, state)
 
 	_, ok, hasMore := str.getControlFrame(monotime.Now())
 	require.False(t, ok)
 	require.False(t, hasMore)
+}
+
+// A STREAM_DATA_BLOCKED frame that doesn't fit into the packet is sent in the next packet.
+func TestSendStreamFlowControlBlockedFrameTooLarge(t *testing.T) {
+	const streamID protocol.StreamID = 42
+	mockSender := NewMockStreamSender(gomock.NewController(t))
+	str := newSendStream(context.Background(), streamID, mockSender, newTestStreamFlowControllerWithSendWindow(streamID, 3))
+
+	mockSender.EXPECT().onHasStreamData(streamID, str)
+	_, err := str.Write([]byte("foobar"))
+	require.NoError(t, err)
+
+	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
+	frame, blocked, _ := str.popStreamFrame(expectedFrameHeaderLen(streamID, 0)+3, protocol.Version1)
+	require.Equal(t, []byte("foo"), frame.Frame.Data)
+	require.Nil(t, blocked.Frame)
+	cf, ok, _ := str.getControlFrame(monotime.Now())
+	require.True(t, ok)
+	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 3}, cf.Frame)
+	_, ok, _ = str.getControlFrame(monotime.Now())
+	require.False(t, ok)
 }
 
 func TestSendStreamFlowControlBlockedAtZero(t *testing.T) {
@@ -932,7 +964,7 @@ func TestSendStreamFlowControlBlockedAtZero(t *testing.T) {
 
 	frame, blocked, state := str.popStreamFrame(protocol.MaxByteCount, protocol.Version1)
 	require.Nil(t, frame.Frame)
-	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 0}, blocked)
+	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 0}, blocked.Frame)
 	require.Equal(t, sendStateIdle, state)
 }
 

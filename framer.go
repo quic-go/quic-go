@@ -37,7 +37,7 @@ const (
 
 type streamFrameGetter interface {
 	priority() (urgency int8, incremental bool, generation uint32)
-	popStreamFrame(protocol.ByteCount, protocol.Version) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame, sendState)
+	popStreamFrame(protocol.ByteCount, protocol.Version) (ackhandler.StreamFrame, ackhandler.Frame, sendState)
 	popRetransmissionFrame(protocol.ByteCount, protocol.Version) (ackhandler.StreamFrame, bool)
 }
 
@@ -181,9 +181,6 @@ func (f *framer) AppendStreamFrames(
 	maxLen protocol.ByteCount,
 	v protocol.Version,
 ) ([]ackhandler.Frame, []ackhandler.StreamFrame, protocol.ByteCount) {
-	// STREAM_DATA_BLOCKED and DATA_BLOCKED frames that don't fit are queued as control frames
-	f.controlFrameMutex.Lock()
-
 	var lastFrame ackhandler.StreamFrame
 	var controlFrameLen, streamFrameLen protocol.ByteCount
 	// set if a stream sent new data, or has data but is blocked on stream flow control
@@ -244,17 +241,12 @@ retransmissions:
 					hasData = true
 				}
 			}
-			// If the stream just became blocked on stream flow control, attempt to pack the
-			// STREAM_DATA_BLOCKED into the same packet.
-			if blocked != nil {
+			// If the stream just became blocked on stream flow control,
+			// it returns a STREAM_DATA_BLOCKED frame if that fits into the packet.
+			if blocked.Frame != nil {
 				hasData = true
-				l := blocked.Length(v)
-				// In case it doesn't fit, queue it for the next packet.
-				if maxLen < l {
-					f.controlFrames = append(f.controlFrames, blocked)
-					break
-				}
-				frames = append(frames, ackhandler.Frame{Frame: blocked})
+				l := blocked.Frame.Length(v)
+				frames = append(frames, blocked)
 				maxLen -= l
 				controlFrameLen += l
 			}
@@ -268,12 +260,13 @@ retransmissions:
 			frames = append(frames, ackhandler.Frame{Frame: blocked, Handler: (*framerDataBlockedHandler)(f)})
 			controlFrameLen += l
 		} else {
+			f.controlFrameMutex.Lock()
 			f.dataBlockedQueued = true
+			f.controlFrameMutex.Unlock()
 		}
 	}
 
 	f.mutex.Unlock()
-	f.controlFrameMutex.Unlock()
 
 	if lastFrame.Frame != nil {
 		// account for the smaller size of the last STREAM frame
@@ -512,7 +505,7 @@ func (f *framer) getNextStreamFrame(
 	maxLen protocol.ByteCount,
 	urgency int8,
 	v protocol.Version,
-) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame) {
+) (ackhandler.StreamFrame, ackhandler.Frame) {
 	if f.nonIncrementalStreams[urgency].Empty() || (!f.lastSendWasIncremental[urgency] && !f.incrementalStreams[urgency].Empty()) {
 		return f.getNextIncrementalStreamFrame(maxLen, urgency, v)
 	}
@@ -523,19 +516,19 @@ func (f *framer) getNextIncrementalStreamFrame(
 	maxLen protocol.ByteCount,
 	urgency int8,
 	v protocol.Version,
-) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame) {
+) (ackhandler.StreamFrame, ackhandler.Frame) {
 	queue := &f.incrementalStreams[urgency]
 	if queue.Empty() {
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, ackhandler.Frame{}
 	}
 	entry := queue.PopFront()
 	str, ok := f.activeStreams[entry.id]
 	if !ok {
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, ackhandler.Frame{}
 	}
 	_, _, generation := str.priority()
 	if generation != entry.generation {
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, ackhandler.Frame{}
 	}
 
 	frame, blocked, hasMoreData := f.popStreamFrame(entry.id, str, maxLen, v)
@@ -550,21 +543,21 @@ func (f *framer) getNextNonIncrementalStreamFrame(
 	maxLen protocol.ByteCount,
 	urgency int8,
 	v protocol.Version,
-) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame) {
+) (ackhandler.StreamFrame, ackhandler.Frame) {
 	queue := &f.nonIncrementalStreams[urgency]
 	if queue.Empty() {
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, ackhandler.Frame{}
 	}
 	id, queuedGeneration := queue.Peek()
 	str, ok := f.activeStreams[id]
 	if !ok {
 		queue.Pop()
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, ackhandler.Frame{}
 	}
 	_, _, generation := str.priority()
 	if generation != queuedGeneration {
 		queue.Pop()
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, ackhandler.Frame{}
 	}
 
 	frame, blocked, hasMoreData := f.popStreamFrame(id, str, maxLen, v)
@@ -580,7 +573,7 @@ func (f *framer) popStreamFrame(
 	str queuedStream,
 	maxLen protocol.ByteCount,
 	v protocol.Version,
-) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame, bool) {
+) (ackhandler.StreamFrame, ackhandler.Frame, bool) {
 	// For the last STREAM frame, we'll remove the DataLen field later.
 	// Therefore, we can pretend to have more bytes available when popping
 	// the STREAM frame (which will always have the DataLen set).
@@ -628,8 +621,7 @@ func (f *framer) Handle0RTTRejection() {
 	var j int
 	for i, frame := range f.controlFrames {
 		switch frame.(type) {
-		case *wire.MaxDataFrame, *wire.MaxStreamDataFrame,
-			*wire.StreamDataBlockedFrame, *wire.StreamsBlockedFrame:
+		case *wire.MaxDataFrame, *wire.MaxStreamDataFrame, *wire.StreamsBlockedFrame:
 			continue
 		default:
 			f.controlFrames[j] = f.controlFrames[i]
