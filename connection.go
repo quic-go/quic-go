@@ -993,7 +993,7 @@ func (c *Conn) handleHandshakeComplete(now monotime.Time) error {
 		return err
 	}
 	c.framer.QueueNewToken(token)
-	c.queueControlFrame(&wire.HandshakeDoneFrame{})
+	c.framer.QueueHandshakeDone()
 	return nil
 }
 
@@ -3175,11 +3175,6 @@ func (c *Conn) tryQueueingUndecryptablePacket(p receivedPacket, pt qlog.PacketTy
 		})
 	}
 	c.undecryptablePackets = append(c.undecryptablePackets, receivedPacketWithChecksum{receivedPacket: p, checksum: datagramPayloadChecksum})
-}
-
-func (c *Conn) queueControlFrame(f wire.Frame) {
-	c.framer.QueueControlFrame(f)
-	c.scheduleSending()
 }
 
 func (c *Conn) queueMaxStreams(t protocol.StreamType, num protocol.StreamNum) {
