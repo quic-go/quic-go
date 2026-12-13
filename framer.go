@@ -70,6 +70,7 @@ type framer struct {
 
 	incrementalStreams    [8]ringbuffer.RingBuffer[streamQueueEntry]
 	nonIncrementalStreams [8]minheap.Heap[protocol.StreamID, uint32 /* generation */]
+	staleQueueEntries     int // entries that became stale since the queues were last compacted
 	// If an urgency level contains both incremental and non-incremental streams,
 	// we round-robin between incremental and non-incremental streams.
 	lastSendWasIncremental [8]bool
@@ -404,13 +405,18 @@ func (f *framer) AddActiveStream(id protocol.StreamID, str streamFrameGetter) {
 	defer f.mutex.Unlock()
 
 	urgency, incremental, generation := str.priority()
-	if activeStr, ok := f.activeStreams[id]; ok && activeStr.generation == generation {
+	activeStr, ok := f.activeStreams[id]
+	if ok && activeStr.generation == generation {
 		return
 	}
 	// A stream blocked on connection flow control is queued again,
 	// since it might now have data that doesn't need flow control credit (e.g. a FIN).
 	delete(f.connBlockedStreams, id)
 	f.queueStream(id, str, urgency, incremental, generation)
+	if ok {
+		// the queue entry with the previous generation is now stale
+		f.addStaleQueueEntry()
+	}
 }
 
 func (f *framer) queueStream(id protocol.StreamID, str streamFrameGetter, urgency int8, incremental bool, generation uint32) {
@@ -452,10 +458,14 @@ func (f *framer) RemoveActiveStream(id protocol.StreamID) {
 	// since we'd have to find it there first.
 	// Instead, we check if the stream is still active when appending STREAM frames,
 	// or when the queues are compacted.
+	numActive := len(f.activeStreams)
 	delete(f.activeStreams, id)
 	delete(f.retransmissionStreams, id)
 	delete(f.connBlockedStreams, id)
-	f.maybeCompactQueues()
+	if len(f.activeStreams) < numActive {
+		// the stream was active, so its queue entry is now stale
+		f.addStaleQueueEntry()
+	}
 }
 
 // UpdateSendWindow is called when the peer increases the connection-level flow control limit.
@@ -487,28 +497,20 @@ func (f *framer) UpdateStreamPriority(id protocol.StreamID) {
 		// Leave the old queue entry in place. It will be discarded when it reaches
 		// the front of that queue and no longer matches the stream's generation,
 		// or when the queues are compacted.
-		if incremental {
-			f.incrementalStreams[urgency].PushBack(streamQueueEntry{id: id, generation: generation})
-		} else {
-			f.nonIncrementalStreams[urgency].Push(id, generation)
-		}
-		str.generation = generation
-		f.activeStreams[id] = str
-		f.maybeCompactQueues()
+		f.queueStream(id, str.streamFrameGetter, urgency, incremental, generation)
+		f.addStaleQueueEntry()
 	}
 }
 
-// maybeCompactQueues removes stale entries once they outnumber the active streams.
+// addStaleQueueEntry counts a stale queue entry, and removes all stale entries once they outnumber the active streams.
 // Stale entries are never popped at an urgency level that higher urgencies keep from being served,
 // so a peer could otherwise add them without bound by changing priorities or canceling streams.
-func (f *framer) maybeCompactQueues() {
-	var n int
-	for urgency := range f.incrementalStreams {
-		n += f.incrementalStreams[urgency].Len() + f.nonIncrementalStreams[urgency].Len()
-	}
-	if n <= 2*len(f.activeStreams)+16 {
+func (f *framer) addStaleQueueEntry() {
+	f.staleQueueEntries++
+	if f.staleQueueEntries <= len(f.activeStreams)+16 {
 		return
 	}
+	f.staleQueueEntries = 0
 	isStale := func(id protocol.StreamID, generation uint32) bool {
 		str, ok := f.activeStreams[id]
 		return !ok || str.generation != generation
@@ -625,6 +627,7 @@ func (f *framer) Handle0RTTRejection() {
 		f.lastSendWasIncremental[urgency] = false
 		f.retransmissionQueue[urgency].Clear()
 	}
+	f.staleQueueEntries = 0
 	clear(f.activeStreams)
 	clear(f.retransmissionStreams)
 	clear(f.connBlockedStreams)
