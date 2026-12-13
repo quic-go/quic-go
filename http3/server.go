@@ -315,16 +315,17 @@ func (s *Server) ServeListener(ln QUICListener) error {
 func (s *Server) serveListener(ln QUICListener) error {
 	for {
 		conn, err := ln.Accept(s.graceCtx)
-		// server closed
-		if errors.Is(err, quic.ErrServerClosed) || s.graceCtx.Err() != nil {
-			return http.ErrServerClosed
-		}
 		if err != nil {
+			// server closed
+			if errors.Is(err, quic.ErrServerClosed) || s.graceCtx.Err() != nil {
+				return http.ErrServerClosed
+			}
 			return err
 		}
 		s.mutex.Lock()
 		if s.closed {
 			s.mutex.Unlock()
+			conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeNoError), "")
 			return http.ErrServerClosed
 		}
 		s.connCount++
