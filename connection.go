@@ -2154,7 +2154,7 @@ func (c *Conn) handleHandshakeEvents(now monotime.Time) error {
 func (c *Conn) handlePathChallengeFrame(f *wire.PathChallengeFrame, path pathID, now monotime.Time) error {
 	resp := &wire.PathResponseFrame{Data: f.Data}
 	if path == activePathID {
-		c.queueControlFrame(resp)
+		c.framer.QueuePathResponse(resp)
 		return nil
 	}
 	// The Transport is unknown for the path that the connection was dialed on, and for closed paths.
@@ -2162,7 +2162,7 @@ func (c *Conn) handlePathChallengeFrame(f *wire.PathChallengeFrame, path pathID,
 	// TODO: drop the PATH_CHALLENGE once closing a path unregisters its pathReceiver.
 	tr, ok := c.getPathManager().Transport(path)
 	if !ok {
-		c.queueControlFrame(resp)
+		c.framer.QueuePathResponse(resp)
 		return nil
 	}
 	// the response is sent directly, so enforce the send loop's limit on tracked packets
