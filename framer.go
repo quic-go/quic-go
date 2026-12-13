@@ -476,7 +476,7 @@ func (f *framer) AddActiveStream(id protocol.StreamID, str streamFrameGetter) {
 // from being served, so a peer could otherwise add them without bound by changing priorities or canceling streams.
 func (f *framer) queueStream(id protocol.StreamID, str streamFrameGetter, urgency int8, incremental bool, generation uint32) {
 	// at most one entry per active stream is not stale
-	maxLen := 2*len(f.activeStreams) + 16
+	maxLen := 2 * len(f.activeStreams)
 	if incremental {
 		queue := &f.incrementalStreams[urgency]
 		if queue.Len() > maxLen {
