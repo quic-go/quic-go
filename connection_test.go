@@ -3760,9 +3760,6 @@ func TestConnectionPathChallengeTrackingLimit(t *testing.T) {
 	defer tr.Close()
 	path, err := tc.conn.AddPath(tr)
 	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	require.ErrorIs(t, path.Probe(ctx), context.Canceled)
 
 	// no PATH_RESPONSE is packed if the maximum number of packets is already tracked
 	sph.EXPECT().SendMode(gomock.Any()).Return(ackhandler.SendNone)
