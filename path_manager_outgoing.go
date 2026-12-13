@@ -125,6 +125,7 @@ type pathManagerOutgoing struct {
 	mx             sync.Mutex
 	activePath     pathID
 	pathsToProbe   []pathID
+	pathsToRetire  []pathID // closed paths whose connection ID wasn't retired yet
 	paths          map[pathID]*pathOutgoing
 	nextPathID     pathID
 	pathToSwitchTo *pathOutgoing
@@ -196,7 +197,7 @@ func (pm *pathManagerOutgoing) removePathImpl(id pathID) error {
 	if _, ok := pm.paths[id]; !ok {
 		return nil
 	}
-	pm.retireConnID(id)
+	pm.pathsToRetire = append(pm.pathsToRetire, id)
 	delete(pm.paths, id)
 	return nil
 }
@@ -308,9 +309,16 @@ func (pm *pathManagerOutgoing) HandlePathResponseFrame(f *wire.PathResponseFrame
 	}
 }
 
-func (pm *pathManagerOutgoing) ShouldSwitchPath() (pathID, *Transport, bool) {
+// ApplyPathChanges applies Close and Switch calls on the run loop:
+// it retires the connection IDs of closed paths, and returns the path to switch to, if any.
+func (pm *pathManagerOutgoing) ApplyPathChanges() (pathID, *Transport, bool) {
 	pm.mx.Lock()
 	defer pm.mx.Unlock()
+
+	for _, id := range pm.pathsToRetire {
+		pm.retireConnID(id)
+	}
+	pm.pathsToRetire = pm.pathsToRetire[:0]
 
 	if pm.pathToSwitchTo == nil {
 		return invalidPathID, nil, false

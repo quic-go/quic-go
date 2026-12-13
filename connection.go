@@ -715,7 +715,7 @@ runLoop:
 		if c.perspective == protocol.PerspectiveClient {
 			pm := c.pathManagerOutgoing.Load()
 			if pm != nil {
-				id, tr, ok := pm.ShouldSwitchPath()
+				id, tr, ok := pm.ApplyPathChanges()
 				if ok {
 					c.connIDManager.SwitchToPath(id)
 					c.switchToNewPath(tr, now)
