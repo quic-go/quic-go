@@ -745,6 +745,7 @@ func (t *Transport) handleNonQUICPacket(p receivedPacket) {
 const maxQueuedNonQUICPackets = 32
 
 // ReadNonQUICPacket reads non-QUIC packets received on the underlying connection.
+// It must not be called concurrently.
 // The detection logic is very simple: Any packet that has the first and second bit of the packet set to 0.
 // Note that this is stricter than the detection logic defined in RFC 9443.
 func (t *Transport) ReadNonQUICPacket(ctx context.Context, b []byte) (int, net.Addr, error) {
