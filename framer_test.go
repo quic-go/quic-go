@@ -716,21 +716,21 @@ func TestFramerCompactsStaleQueueEntries(t *testing.T) {
 		generation++
 		framer.UpdateStreamPriority(id)
 	}
-	require.Less(t, countChecks(), 20)
+	require.Less(t, countChecks(), 40)
 
 	// re-adding a stream with a new priority leaves its old entry behind
 	for range 1000 {
 		generation++
 		framer.AddActiveStream(id, str)
 	}
-	require.Less(t, countChecks(), 20)
+	require.Less(t, countChecks(), 40)
 
 	// completed streams leave their entries behind
 	for i := protocol.StreamID(8); i < 800; i += 4 {
 		framer.AddActiveStream(i, str)
 		framer.RemoveActiveStream(i)
 	}
-	require.Less(t, countChecks(), 20)
+	require.Less(t, countChecks(), 40)
 }
 
 func TestFramerRemoveActiveStream(t *testing.T) {
