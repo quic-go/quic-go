@@ -255,9 +255,9 @@ func TestConnectionHandleConnectionFlowControlFrames(t *testing.T) {
 	connID := protocol.ConnectionID{}
 	str := NewMockStreamFrameGetter(mockCtrl)
 	str.EXPECT().priority().Return(defaultUrgency, true, uint32(0)).AnyTimes()
-	str.EXPECT().popStreamFrame(gomock.Any(), gomock.Any()).Return(ackhandler.StreamFrame{}, nil, sendStateConnBlocked)
+	str.EXPECT().popStreamFrame(gomock.Any(), gomock.Any()).Return(ackhandler.StreamFrame{}, false, sendStateConnBlocked)
 	tc.conn.framer.AddActiveStream(4, str)
-	tc.conn.framer.AppendStreamFrames(nil, nil, 1000, protocol.Version1)
+	tc.conn.framer.AppendStreamFrames(nil, nil, 1000, monotime.Now(), protocol.Version1)
 	// MAX_DATA frame
 	_, err := tc.conn.handleFrame(&wire.MaxDataFrame{MaximumData: 1337}, protocol.Encryption1RTT, connID, now)
 	require.NoError(t, err)

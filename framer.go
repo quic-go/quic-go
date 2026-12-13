@@ -37,7 +37,7 @@ const (
 
 type streamFrameGetter interface {
 	priority() (urgency int8, incremental bool, generation uint32)
-	popStreamFrame(protocol.ByteCount, protocol.Version) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame, sendState)
+	popStreamFrame(protocol.ByteCount, protocol.Version) (_ ackhandler.StreamFrame, blocked bool, _ sendState)
 	popRetransmissionFrame(protocol.ByteCount, protocol.Version) (ackhandler.StreamFrame, bool)
 }
 
@@ -179,11 +179,9 @@ func (f *framer) AppendStreamFrames(
 	frames []ackhandler.Frame,
 	streamFrames []ackhandler.StreamFrame,
 	maxLen protocol.ByteCount,
+	now monotime.Time,
 	v protocol.Version,
 ) ([]ackhandler.Frame, []ackhandler.StreamFrame, protocol.ByteCount) {
-	// STREAM_DATA_BLOCKED and DATA_BLOCKED frames that don't fit are queued as control frames
-	f.controlFrameMutex.Lock()
-
 	var lastFrame ackhandler.StreamFrame
 	var controlFrameLen, streamFrameLen protocol.ByteCount
 	// set if a stream sent new data, or has data but is blocked on stream flow control
@@ -244,17 +242,14 @@ retransmissions:
 					hasData = true
 				}
 			}
-			// If the stream just became blocked on stream flow control, attempt to pack the
-			// STREAM_DATA_BLOCKED into the same packet.
-			if blocked != nil {
+			// If the stream just became blocked on stream flow control, it queued a STREAM_DATA_BLOCKED frame.
+			// Attempt to pack it into the same packet. If it doesn't fit, it is sent in the next packet.
+			if blocked {
 				hasData = true
-				l := blocked.Length(v)
-				// In case it doesn't fit, queue it for the next packet.
-				if maxLen < l {
-					f.controlFrames = append(f.controlFrames, blocked)
-					break
-				}
-				frames = append(frames, ackhandler.Frame{Frame: blocked})
+				f.controlFrameMutex.Lock()
+				var l protocol.ByteCount
+				frames, l = f.appendStreamControlFrames(frames, maxLen, now, v)
+				f.controlFrameMutex.Unlock()
 				maxLen -= l
 				controlFrameLen += l
 			}
@@ -268,12 +263,13 @@ retransmissions:
 			frames = append(frames, ackhandler.Frame{Frame: blocked, Handler: (*framerDataBlockedHandler)(f)})
 			controlFrameLen += l
 		} else {
+			f.controlFrameMutex.Lock()
 			f.dataBlockedQueued = true
+			f.controlFrameMutex.Unlock()
 		}
 	}
 
 	f.mutex.Unlock()
-	f.controlFrameMutex.Unlock()
 
 	if lastFrame.Frame != nil {
 		// account for the smaller size of the last STREAM frame
@@ -352,28 +348,9 @@ func (f *framer) AppendControlFrames(
 		}
 	}
 
-	// add stream-related control frames
-	for id, str := range f.streamsWithControlFrames {
-	start:
-		remainingLen := maxLen - length
-		if remainingLen <= maxStreamControlFrameSize {
-			break
-		}
-		fr, ok, hasMore := str.getControlFrame(now)
-		if !hasMore {
-			delete(f.streamsWithControlFrames, id)
-		}
-		if !ok {
-			continue
-		}
-		frames = append(frames, fr)
-		length += fr.Frame.Length(v)
-		if hasMore {
-			// It is rare that a stream has more than one control frame to queue.
-			// We don't want to spawn another loop for just to cover that case.
-			goto start
-		}
-	}
+	var streamControlFrameLen protocol.ByteCount
+	frames, streamControlFrameLen = f.appendStreamControlFrames(frames, maxLen-length, now, v)
+	length += streamControlFrameLen
 
 	for len(f.controlFrames) > 0 {
 		frame := f.controlFrames[len(f.controlFrames)-1]
@@ -396,6 +373,39 @@ func (f *framer) AppendControlFrames(
 		f.controlFrames = f.controlFrames[:len(f.controlFrames)-1]
 	}
 
+	return frames, length
+}
+
+// appendStreamControlFrames appends the control frames queued by streams.
+// It must be called with the controlFrameMutex held.
+func (f *framer) appendStreamControlFrames(
+	frames []ackhandler.Frame,
+	maxLen protocol.ByteCount,
+	now monotime.Time,
+	v protocol.Version,
+) ([]ackhandler.Frame, protocol.ByteCount) {
+	var length protocol.ByteCount
+	for id, str := range f.streamsWithControlFrames {
+	start:
+		remainingLen := maxLen - length
+		if remainingLen <= maxStreamControlFrameSize {
+			break
+		}
+		fr, ok, hasMore := str.getControlFrame(now)
+		if !hasMore {
+			delete(f.streamsWithControlFrames, id)
+		}
+		if !ok {
+			continue
+		}
+		frames = append(frames, fr)
+		length += fr.Frame.Length(v)
+		if hasMore {
+			// It is rare that a stream has more than one control frame to queue.
+			// We don't want to spawn another loop for just to cover that case.
+			goto start
+		}
+	}
 	return frames, length
 }
 
@@ -512,7 +522,7 @@ func (f *framer) getNextStreamFrame(
 	maxLen protocol.ByteCount,
 	urgency int8,
 	v protocol.Version,
-) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame) {
+) (_ ackhandler.StreamFrame, blocked bool) {
 	if f.nonIncrementalStreams[urgency].Empty() || (!f.lastSendWasIncremental[urgency] && !f.incrementalStreams[urgency].Empty()) {
 		return f.getNextIncrementalStreamFrame(maxLen, urgency, v)
 	}
@@ -523,19 +533,19 @@ func (f *framer) getNextIncrementalStreamFrame(
 	maxLen protocol.ByteCount,
 	urgency int8,
 	v protocol.Version,
-) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame) {
+) (_ ackhandler.StreamFrame, blocked bool) {
 	queue := &f.incrementalStreams[urgency]
 	if queue.Empty() {
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, false
 	}
 	entry := queue.PopFront()
 	str, ok := f.activeStreams[entry.id]
 	if !ok {
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, false
 	}
 	_, _, generation := str.priority()
 	if generation != entry.generation {
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, false
 	}
 
 	frame, blocked, hasMoreData := f.popStreamFrame(entry.id, str, maxLen, v)
@@ -550,21 +560,21 @@ func (f *framer) getNextNonIncrementalStreamFrame(
 	maxLen protocol.ByteCount,
 	urgency int8,
 	v protocol.Version,
-) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame) {
+) (_ ackhandler.StreamFrame, blocked bool) {
 	queue := &f.nonIncrementalStreams[urgency]
 	if queue.Empty() {
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, false
 	}
 	id, queuedGeneration := queue.Peek()
 	str, ok := f.activeStreams[id]
 	if !ok {
 		queue.Pop()
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, false
 	}
 	_, _, generation := str.priority()
 	if generation != queuedGeneration {
 		queue.Pop()
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, false
 	}
 
 	frame, blocked, hasMoreData := f.popStreamFrame(id, str, maxLen, v)
@@ -580,7 +590,7 @@ func (f *framer) popStreamFrame(
 	str queuedStream,
 	maxLen protocol.ByteCount,
 	v protocol.Version,
-) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame, bool) {
+) (_ ackhandler.StreamFrame, blocked, hasMoreData bool) {
 	// For the last STREAM frame, we'll remove the DataLen field later.
 	// Therefore, we can pretend to have more bytes available when popping
 	// the STREAM frame (which will always have the DataLen set).
@@ -628,8 +638,7 @@ func (f *framer) Handle0RTTRejection() {
 	var j int
 	for i, frame := range f.controlFrames {
 		switch frame.(type) {
-		case *wire.MaxDataFrame, *wire.MaxStreamDataFrame,
-			*wire.StreamDataBlockedFrame, *wire.StreamsBlockedFrame:
+		case *wire.MaxDataFrame, *wire.MaxStreamDataFrame, *wire.StreamsBlockedFrame:
 			continue
 		default:
 			f.controlFrames[j] = f.controlFrames[i]
