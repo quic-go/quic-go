@@ -390,8 +390,7 @@ func TestFramerPacksSinglePathResponsePerPacket(t *testing.T) {
 	// the second packet should contain the other PATH_RESPONSE frame
 	require.True(t, framer.HasData())
 	frames, _ = framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
-	require.Len(t, frames, 1)
-	require.Equal(t, f2, frames[0].Frame)
+	require.Equal(t, []ackhandler.Frame{{Frame: f2}}, frames)
 	require.False(t, framer.HasData())
 }
 

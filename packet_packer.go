@@ -769,24 +769,6 @@ func (p *packetPacker) composeNextPacket(
 		}
 	}
 
-	// add handlers for the control frames that were added
-	for i := range pl.frames {
-		if pl.frames[i].Handler != nil {
-			continue
-		}
-		switch pl.frames[i].Frame.(type) {
-		case *wire.DatagramFrame:
-			// DATAGRAM frames are never retransmitted.
-		case *wire.PathChallengeFrame, *wire.PathResponseFrame:
-			// PATH_CHALLENGE and PATH_RESPONSE are never retransmitted.
-		case *wire.PingFrame:
-			// Lost PING frames don't need to be repaired (RFC 9000, Section 13.3).
-		default:
-			// we might be packing a 0-RTT packet, but we need to use the 1-RTT ack handler anyway
-			pl.frames[i].Handler = p.retransmissionQueue.AckHandler(protocol.Encryption1RTT)
-		}
-	}
-
 	// STREAM frames are serialized after all other frames.
 	// If there are none, the last DATAGRAM frame is the last frame in the packet, and doesn't need a length field.
 	if lastDatagram != nil && len(pl.streamFrames) == 0 {
