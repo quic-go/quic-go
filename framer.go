@@ -90,6 +90,7 @@ type framer struct {
 	maxStreamsUniQueued  bool               // a MAX_STREAMS frame needs to be sent
 	maxStreamsBidiQueued bool               // a MAX_STREAMS frame needs to be sent
 	maxDataQueued        bool               // a MAX_DATA frame needs to be sent
+	dataBlockedQueued    bool               // a DATA_BLOCKED frame needs to be sent
 
 	queuedTooManyControlFrames bool
 }
@@ -107,7 +108,7 @@ func newFramer(connFlowController *connectionFlowController) *framer {
 func (f *framer) HasData() bool {
 	f.controlFrameMutex.Lock()
 	hasControlFrames := len(f.streamsWithControlFrames) > 0 || len(f.controlFrames) > 0 || len(f.pathResponses) > 0 ||
-		f.maxStreamsUniQueued || f.maxStreamsBidiQueued || f.maxDataQueued
+		f.maxStreamsUniQueued || f.maxStreamsBidiQueued || f.maxDataQueued || f.dataBlockedQueued
 	f.controlFrameMutex.Unlock()
 
 	if hasControlFrames {
@@ -264,10 +265,10 @@ retransmissions:
 		l := blocked.Length(v)
 		// In case it doesn't fit, queue it for the next packet.
 		if maxLen >= l {
-			frames = append(frames, ackhandler.Frame{Frame: blocked})
+			frames = append(frames, ackhandler.Frame{Frame: blocked, Handler: (*framerDataBlockedHandler)(f)})
 			controlFrameLen += l
 		} else {
-			f.controlFrames = append(f.controlFrames, blocked)
+			f.dataBlockedQueued = true
 		}
 	}
 
@@ -340,6 +341,14 @@ func (f *framer) AppendControlFrames(
 			frames = append(frames, ackhandler.Frame{Frame: frame, Handler: (*framerMaxDataHandler)(f)})
 			length += frameLen
 			f.maxDataQueued = false
+		}
+	}
+	if f.dataBlockedQueued {
+		frame := &wire.DataBlockedFrame{MaximumData: f.connFlowController.SendWindow()}
+		if frameLen := frame.Length(v); length+frameLen <= maxLen {
+			frames = append(frames, ackhandler.Frame{Frame: frame, Handler: (*framerDataBlockedHandler)(f)})
+			length += frameLen
+			f.dataBlockedQueued = false
 		}
 	}
 
@@ -461,6 +470,11 @@ func (f *framer) UpdateSendWindow(offset protocol.ByteCount) {
 	if !f.connFlowController.UpdateSendWindow(offset) {
 		return
 	}
+
+	// The connection is no longer blocked on the limit of a queued DATA_BLOCKED frame.
+	f.controlFrameMutex.Lock()
+	f.dataBlockedQueued = false
+	f.controlFrameMutex.Unlock()
 
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
@@ -609,12 +623,13 @@ func (f *framer) Handle0RTTRejection() {
 	f.maxStreamsUniQueued = false
 	f.maxStreamsBidiQueued = false
 	f.maxDataQueued = false
+	f.dataBlockedQueued = false
 
 	var j int
 	for i, frame := range f.controlFrames {
 		switch frame.(type) {
 		case *wire.MaxDataFrame, *wire.MaxStreamDataFrame,
-			*wire.DataBlockedFrame, *wire.StreamDataBlockedFrame, *wire.StreamsBlockedFrame:
+			*wire.StreamDataBlockedFrame, *wire.StreamsBlockedFrame:
 			continue
 		default:
 			f.controlFrames[j] = f.controlFrames[i]
@@ -661,5 +676,21 @@ func (f *framerMaxDataHandler) OnLost(frame wire.Frame) {
 
 	if frame.(*wire.MaxDataFrame).MaximumData == f.connFlowController.ReceiveWindow() {
 		f.maxDataQueued = true
+	}
+}
+
+type framerDataBlockedHandler framer
+
+var _ ackhandler.FrameHandler = &framerDataBlockedHandler{}
+
+func (f *framerDataBlockedHandler) OnAcked(wire.Frame) {}
+
+// OnLost queues the frame again, unless the peer increased the limit since.
+func (f *framerDataBlockedHandler) OnLost(frame wire.Frame) {
+	f.controlFrameMutex.Lock()
+	defer f.controlFrameMutex.Unlock()
+
+	if frame.(*wire.DataBlockedFrame).MaximumData == f.connFlowController.SendWindow() {
+		f.dataBlockedQueued = true
 	}
 }
