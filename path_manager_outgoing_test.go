@@ -288,6 +288,10 @@ func TestPathManagerOutgoingAbandonPath(t *testing.T) {
 			t.Fatal("should have received a path closed error")
 		}
 		require.Equal(t, []pathID{p1.id}, retiredPaths)
+		// a closed path can't be probed again
+		require.ErrorIs(t, p1.Probe(context.Background()), ErrPathClosed)
+		_, _, _, ok = pm.NextPathToProbe()
+		require.False(t, ok)
 
 		p2 := pm.NewPath(&Transport{}, time.Second, func(pathID) {})
 		go func() { errChan <- p2.Probe(context.Background()) }()
