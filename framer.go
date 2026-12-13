@@ -21,6 +21,9 @@ const (
 // (which is the RESET_STREAM frame).
 const maxStreamControlFrameSize = 25
 
+// The largest RETIRE_CONNECTION_ID frame: the frame type and an 8-byte sequence number.
+const maxRetireConnectionIDFrameSize = 9
+
 // sendState says what a stream can send after popping a STREAM frame.
 type sendState uint8
 
@@ -83,6 +86,7 @@ type framer struct {
 	controlFrames      []wire.Frame
 	pathResponses      []*wire.PathResponseFrame
 	connFlowController *connectionFlowController
+	connIDManager      *connIDManager
 
 	maxStreamsUni      protocol.StreamNum  // the latest MAX_STREAMS limit
 	maxStreamsBidi     protocol.StreamNum  // the latest MAX_STREAMS limit
@@ -102,13 +106,14 @@ type framer struct {
 	queuedTooManyControlFrames bool
 }
 
-func newFramer(connFlowController *connectionFlowController) *framer {
+func newFramer(connFlowController *connectionFlowController, connIDManager *connIDManager) *framer {
 	return &framer{
 		activeStreams:            make(map[protocol.StreamID]queuedStream),
 		retransmissionStreams:    make(map[protocol.StreamID]streamFrameGetter),
 		connBlockedStreams:       make(map[protocol.StreamID]streamFrameGetter),
 		streamsWithControlFrames: make(map[protocol.StreamID]streamControlFrameGetter),
 		connFlowController:       connFlowController,
+		connIDManager:            connIDManager,
 	}
 }
 
@@ -119,7 +124,7 @@ func (f *framer) HasData() bool {
 		f.streamsBlockedUniQueued || f.streamsBlockedBidiQueued || f.newTokenQueued
 	f.controlFrameMutex.Unlock()
 
-	if hasControlFrames {
+	if hasControlFrames || f.connIDManager.HasRetireConnectionIDFrame() {
 		return true
 	}
 
@@ -399,6 +404,14 @@ func (f *framer) AppendControlFrames(
 			length += frameLen
 			f.newTokenQueued = false
 		}
+	}
+	for maxLen-length >= maxRetireConnectionIDFrameSize {
+		frame, ok := f.connIDManager.GetRetireConnectionIDFrame()
+		if !ok {
+			break
+		}
+		frames = append(frames, frame)
+		length += frame.Frame.Length(v)
 	}
 
 	// add stream-related control frames
