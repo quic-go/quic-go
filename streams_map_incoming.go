@@ -106,6 +106,14 @@ func (m *incomingStreamsMap[T]) AcceptStream(ctx context.Context) (T, error) {
 		m.mutex.Lock()
 	}
 	m.nextStreamToAccept += 4
+	// Signals on newStreamChan are coalesced.
+	// Wake up the next AcceptStream call if the next stream was already opened.
+	if _, ok := m.streams[m.nextStreamToAccept]; ok {
+		select {
+		case m.newStreamChan <- struct{}{}:
+		default:
+		}
+	}
 	// If this stream was completed before being accepted, we might be able to delete it now.
 	m.maybeDeleteStream(id, entry)
 	m.mutex.Unlock()
