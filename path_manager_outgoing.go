@@ -36,7 +36,11 @@ type Path struct {
 	closeCancel context.CancelFunc
 }
 
-// Probe must not be called concurrently.
+// Probe validates the path by sending PATH_CHALLENGE frames, retransmitted with exponential backoff.
+// It returns nil once a PATH_RESPONSE is received, after which [Path.Switch] can switch to the path.
+// It has no timeout of its own: it only gives up when ctx is done or the path is closed.
+// Probing a validated path again invalidates it until the new probe succeeds.
+// It must not be called concurrently.
 func (p *Path) Probe(ctx context.Context) error {
 	path := p.pathManager.addPath(p, p.enablePath)
 
