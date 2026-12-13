@@ -220,7 +220,7 @@ func (s *Stream) updateSendWindow(limit protocol.ByteCount) {
 	s.sendStr.updateSendWindow(limit)
 }
 
-func (s *Stream) popStreamFrame(maxBytes protocol.ByteCount, v protocol.Version) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame, sendState) {
+func (s *Stream) popStreamFrame(maxBytes protocol.ByteCount, v protocol.Version) (ackhandler.StreamFrame, ackhandler.Frame, sendState) {
 	return s.sendStr.popStreamFrame(maxBytes, v)
 }
 
