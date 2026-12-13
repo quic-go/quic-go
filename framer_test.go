@@ -30,29 +30,6 @@ func newTestFramerWithFlowController(fc *connectionFlowController) *framer {
 	)
 }
 
-func TestFramerControlFrames(t *testing.T) {
-	pc := &wire.PathChallengeFrame{Data: [8]byte{1, 2, 3, 4, 6, 7, 8}}
-	mdf := &wire.MaxDataFrame{MaximumData: 1337}
-
-	framer := newTestFramerWithFlowController(newConnectionFlowController(0, 0, nil, nil, nil))
-	require.False(t, framer.HasData())
-	framer.QueueControlFrame(pc)
-	require.True(t, framer.HasData())
-	framer.QueueControlFrame(mdf)
-	frames, length := framer.AppendControlFrames(
-		[]ackhandler.Frame{{Frame: &wire.PingFrame{}}},
-		protocol.MaxByteCount,
-		monotime.Now(),
-		protocol.Version1,
-	)
-	require.Len(t, frames, 3)
-	require.Contains(t, frames, ackhandler.Frame{Frame: &wire.PingFrame{}})
-	require.Contains(t, frames, ackhandler.Frame{Frame: pc})
-	require.Contains(t, frames, ackhandler.Frame{Frame: mdf})
-	require.Equal(t, length, pc.Length(protocol.Version1)+mdf.Length(protocol.Version1))
-	require.False(t, framer.HasData())
-}
-
 func TestFramerMaxStreams(t *testing.T) {
 	uni17 := &wire.MaxStreamsFrame{Type: protocol.StreamTypeUni, MaxStreamNum: 17}
 	bidi20 := &wire.MaxStreamsFrame{Type: protocol.StreamTypeBidi, MaxStreamNum: 20}
@@ -205,25 +182,6 @@ func TestFramerNewConnectionID(t *testing.T) {
 	require.EqualValues(t, 2, frames[0].Frame.(*wire.NewConnectionIDFrame).SequenceNumber)
 	require.EqualValues(t, 3, frames[1].Frame.(*wire.NewConnectionIDFrame).SequenceNumber)
 	require.False(t, framer.HasData())
-}
-
-func TestFramerControlFrameSizing(t *testing.T) {
-	const maxSize = protocol.ByteCount(1000)
-	bf := &wire.DataBlockedFrame{MaximumData: 0x1337}
-	bfLen := bf.Length(protocol.Version1)
-
-	framer := newTestFramerWithFlowController(newConnectionFlowController(0, 0, nil, nil, nil))
-	numFrames := int(maxSize / bfLen) // max number of frames that fit into maxSize
-	for i := 0; i < numFrames+1; i++ {
-		framer.QueueControlFrame(bf)
-	}
-	frames, length := framer.AppendControlFrames(nil, maxSize, monotime.Now(), protocol.Version1)
-	require.Len(t, frames, numFrames)
-	require.Greater(t, length, maxSize-bfLen)
-	// now make sure that the last frame is also added
-	frames, length = framer.AppendControlFrames(nil, maxSize, monotime.Now(), protocol.Version1)
-	require.Len(t, frames, 1)
-	require.Equal(t, length, bfLen)
 }
 
 func TestFramerStreamControlFrames(t *testing.T) {
@@ -391,24 +349,6 @@ func TestFramerStreamAndConnectionBlocked(t *testing.T) {
 	require.Equal(t, &wire.DataBlockedFrame{MaximumData: 0}, frames[1].Frame)
 }
 
-func TestFramerDetectsFrameDoS(t *testing.T) {
-	framer := newTestFramerWithFlowController(newConnectionFlowController(0, 0, nil, nil, nil))
-	for i := range maxControlFrames - 1 {
-		framer.QueueControlFrame(&wire.PingFrame{})
-		framer.QueueControlFrame(&wire.PingFrame{})
-		require.False(t, framer.QueuedTooManyControlFrames())
-		frames, _ := framer.AppendControlFrames([]ackhandler.Frame{}, 1, monotime.Now(), protocol.Version1)
-		require.Len(t, frames, 1)
-		require.Len(t, framer.controlFrames, i+1)
-	}
-	framer.QueueControlFrame(&wire.PingFrame{})
-	require.False(t, framer.QueuedTooManyControlFrames())
-	require.Len(t, framer.controlFrames, maxControlFrames)
-	framer.QueueControlFrame(&wire.PingFrame{})
-	require.True(t, framer.QueuedTooManyControlFrames())
-	require.Len(t, framer.controlFrames, maxControlFrames)
-}
-
 func TestFramerDetectsFramePathResponseDoS(t *testing.T) {
 	framer := newTestFramerWithFlowController(newConnectionFlowController(0, 0, nil, nil, nil))
 	var pathResponses []*wire.PathResponseFrame
@@ -435,11 +375,11 @@ func TestFramerPacksSinglePathResponsePerPacket(t *testing.T) {
 	framer := newTestFramerWithFlowController(newConnectionFlowController(0, 0, nil, nil, nil))
 	f1 := &wire.PathResponseFrame{Data: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}}
 	f2 := &wire.PathResponseFrame{Data: [8]byte{2, 3, 4, 5, 6, 7, 8, 9}}
-	cf1 := &wire.DataBlockedFrame{MaximumData: 1337}
+	cf1 := &wire.PingFrame{}
 	cf2 := &wire.HandshakeDoneFrame{}
 	framer.QueuePathResponse(f1)
 	framer.QueuePathResponse(f2)
-	framer.QueueControlFrame(cf1)
+	framer.QueuePing()
 	framer.QueueHandshakeDone()
 	// the first packet should contain a single PATH_RESPONSE frame, but all the other control frames
 	frames, _ := framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
@@ -975,20 +915,11 @@ func TestFramerStreamsBlocked(t *testing.T) {
 }
 
 func TestFramer0RTTRejection(t *testing.T) {
-	ncid := &wire.NewConnectionIDFrame{
-		SequenceNumber: 10,
-		ConnectionID:   protocol.ParseConnectionID([]byte{0xde, 0xad, 0xbe, 0xef}),
-	}
-	ping := &wire.PingFrame{}
-	pc := &wire.PathChallengeFrame{Data: [8]byte{1, 2, 3, 4, 6, 7, 8}}
-
 	framer := newTestFramerWithFlowController(newConnectionFlowController(0, 0, nil, nil, nil))
-	framer.QueueControlFrame(ncid)
 	framer.QueuePing()
 	framer.UpdateStreamsBlocked(protocol.StreamTypeBidi, 13, true)
 	framer.QueueMaxStreams(protocol.StreamTypeBidi, 14)
 	framer.QueueMaxData()
-	framer.QueueControlFrame(pc)
 
 	str := NewMockStreamFrameGetter(gomock.NewController(t))
 	str.EXPECT().priority().Return(defaultUrgency, true, uint32(0)).AnyTimes()
@@ -1000,8 +931,5 @@ func TestFramer0RTTRejection(t *testing.T) {
 	_, streamFrames, _ := framer.AppendStreamFrames(nil, nil, protocol.MaxByteCount, protocol.Version1)
 	require.Empty(t, streamFrames)
 	controlFrames, _ := framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
-	require.Len(t, controlFrames, 3)
-	require.Contains(t, controlFrames, ackhandler.Frame{Frame: pc})
-	require.Contains(t, controlFrames, ackhandler.Frame{Frame: ping})
-	require.Contains(t, controlFrames, ackhandler.Frame{Frame: ncid})
+	require.Equal(t, []ackhandler.Frame{{Frame: &wire.PingFrame{}}}, controlFrames)
 }

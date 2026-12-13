@@ -12,10 +12,7 @@ import (
 	"github.com/quic-go/quic-go/quicvarint"
 )
 
-const (
-	maxPathResponses = 256
-	maxControlFrames = 16 << 10
-)
+const maxPathResponses = 256
 
 // This is the largest possible size of a stream-related control frame
 // (which is the RESET_STREAM frame).
@@ -80,7 +77,6 @@ type framer struct {
 	retransmissionQueue [8]ringbuffer.RingBuffer[protocol.StreamID]
 
 	controlFrameMutex  sync.Mutex
-	controlFrames      []wire.Frame
 	pathResponses      []*wire.PathResponseFrame
 	connFlowController *connectionFlowController
 	connIDManager      *connIDManager
@@ -102,8 +98,6 @@ type framer struct {
 	newTokenQueued           bool // a NEW_TOKEN frame needs to be sent
 	handshakeDoneQueued      bool // a HANDSHAKE_DONE frame needs to be sent
 	pingQueued               bool // a PING frame needs to be sent
-
-	queuedTooManyControlFrames bool
 }
 
 func newFramer(
@@ -124,7 +118,7 @@ func newFramer(
 
 func (f *framer) HasData() bool {
 	f.controlFrameMutex.Lock()
-	hasControlFrames := len(f.streamsWithControlFrames) > 0 || len(f.controlFrames) > 0 || len(f.pathResponses) > 0 ||
+	hasControlFrames := len(f.streamsWithControlFrames) > 0 || len(f.pathResponses) > 0 ||
 		f.maxStreamsUniQueued || f.maxStreamsBidiQueued || f.maxDataQueued || f.dataBlockedQueued ||
 		f.streamsBlockedUniQueued || f.streamsBlockedBidiQueued || f.newTokenQueued ||
 		f.handshakeDoneQueued || f.pingQueued
@@ -157,18 +151,6 @@ func (f *framer) QueuePathResponse(frame *wire.PathResponseFrame) {
 		return
 	}
 	f.pathResponses = append(f.pathResponses, frame)
-}
-
-func (f *framer) QueueControlFrame(frame wire.Frame) {
-	f.controlFrameMutex.Lock()
-	defer f.controlFrameMutex.Unlock()
-
-	// This is a hack.
-	if len(f.controlFrames) >= maxControlFrames {
-		f.queuedTooManyControlFrames = true
-		return
-	}
-	f.controlFrames = append(f.controlFrames, frame)
 }
 
 // UpdateStreamsBlocked sets the stream limit for a stream type.
@@ -489,27 +471,7 @@ func (f *framer) AppendControlFrames(
 		}
 	}
 
-	for len(f.controlFrames) > 0 {
-		frame := f.controlFrames[len(f.controlFrames)-1]
-		frameLen := frame.Length(v)
-		if length+frameLen > maxLen {
-			break
-		}
-		frames = append(frames, ackhandler.Frame{Frame: frame})
-		length += frameLen
-		f.controlFrames = f.controlFrames[:len(f.controlFrames)-1]
-	}
-
 	return frames, length
-}
-
-// QueuedTooManyControlFrames says if the control frame queue exceeded its maximum queue length.
-// This is a hack.
-// It is easier to implement than propagating an error return value in QueueControlFrame.
-// The correct solution would be to queue frames with their respective structs.
-// See https://github.com/quic-go/quic-go/issues/4271 for the queueing of stream-related control frames.
-func (f *framer) QueuedTooManyControlFrames() bool {
-	return f.queuedTooManyControlFrames
 }
 
 func (f *framer) AddActiveStream(id protocol.StreamID, str streamFrameGetter) {
