@@ -30,9 +30,10 @@ type Path struct {
 	tr          *Transport
 	initialRTT  time.Duration
 
-	enablePath func(pathID)
-	validated  atomic.Bool
-	abandon    chan struct{}
+	enablePath  func(pathID)
+	validated   atomic.Bool
+	closeCtx    context.Context
+	closeCancel context.CancelFunc
 }
 
 func (p *Path) Probe(ctx context.Context) error {
@@ -53,7 +54,7 @@ func (p *Path) Probe(ctx context.Context) error {
 			nextProbeDur *= 2 // exponential backoff
 			p.pathManager.enqueueProbe(p)
 		case <-path.ProbeSent():
-		case <-p.abandon:
+		case <-p.closeCtx.Done():
 			return ErrPathClosed
 		}
 
@@ -74,12 +75,10 @@ func (p *Path) Switch() error {
 		case errors.Is(err, ErrPathNotValidated):
 			return err
 		case errors.Is(err, errPathDoesNotExist) && !p.validated.Load():
-			select {
-			case <-p.abandon:
+			if p.closeCtx.Err() != nil {
 				return ErrPathClosed
-			default:
-				return ErrPathNotValidated
 			}
+			return ErrPathNotValidated
 		default:
 			return ErrPathClosed
 		}
@@ -91,16 +90,13 @@ func (p *Path) Switch() error {
 // It is not possible to close the path that’s currently active.
 // After closing, the path cannot be successfully probed again with [Path.Probe].
 func (p *Path) Close() error {
-	select {
-	case <-p.abandon:
+	if p.closeCtx.Err() != nil {
 		return nil
-	default:
 	}
-
 	if err := p.pathManager.removePath(p.id); err != nil {
 		return err
 	}
-	close(p.abandon)
+	p.closeCancel()
 	return nil
 }
 
@@ -222,13 +218,15 @@ func (pm *pathManagerOutgoing) NewPath(t *Transport, initialRTT time.Duration, e
 
 	id := pm.nextPathID
 	pm.nextPathID++
+	ctx, cancel := context.WithCancel(context.Background())
 	return &Path{
 		pathManager: pm,
 		id:          id,
 		tr:          t,
 		enablePath:  enablePath,
 		initialRTT:  initialRTT,
-		abandon:     make(chan struct{}),
+		closeCtx:    ctx,
+		closeCancel: cancel,
 	}
 }
 
