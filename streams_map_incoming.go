@@ -106,8 +106,8 @@ func (m *incomingStreamsMap[T]) AcceptStream(ctx context.Context) (T, error) {
 		m.mutex.Lock()
 	}
 	m.nextStreamToAccept += 4
-	// Signals on newStreamChan are coalesced.
-	// Wake up the next AcceptStream call if the next stream was already opened.
+	// newStreamChan holds a single notification, so notifications for other opened streams may have been dropped.
+	// Notify the next AcceptStream call that the next stream is ready.
 	if _, ok := m.streams[m.nextStreamToAccept]; ok {
 		select {
 		case m.newStreamChan <- struct{}{}:
