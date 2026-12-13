@@ -672,6 +672,29 @@ func TestPack1RTTPacketWithACK(t *testing.T) {
 	require.Equal(t, ack, p.Ack)
 }
 
+func TestPack1RTTCryptoFrames(t *testing.T) {
+	mockCtrl := gomock.NewController(t)
+	tp := newTestPacketPacker(t, mockCtrl, protocol.PerspectiveServer)
+	ticket := bytes.Repeat([]byte("ticket"), 300) // needs two packets
+	require.NoError(t, tp.cryptoStreamManager.Write(protocol.Encryption1RTT, ticket))
+	var data []byte
+	for range 2 {
+		tp.pnManager.EXPECT().PeekPacketNumber(protocol.PacketNumberSpaceAppData).Return(protocol.PacketNumber(42), protocol.PacketNumberLen2)
+		tp.pnManager.EXPECT().PopPacketNumber(protocol.PacketNumberSpaceAppData).Return(protocol.PacketNumber(42))
+		tp.sealingManager.EXPECT().Get1RTTSealer().Return(newMockShortHeaderSealer(mockCtrl), nil)
+		tp.framer.EXPECT().HasData()
+		tp.ackFramer.EXPECT().GetAckFrame(protocol.Encryption1RTT, gomock.Any(), false)
+		p, err := tp.packer.AppendPacket(udp.GetPacketBuffer(), 1200, monotime.Now(), protocol.Version1)
+		require.NoError(t, err)
+		require.Len(t, p.Frames, 1)
+		require.Equal(t, tp.retransmissionQueue.AckHandler(protocol.Encryption1RTT), p.Frames[0].Handler)
+		cf := p.Frames[0].Frame.(*wire.CryptoFrame)
+		require.EqualValues(t, len(data), cf.Offset)
+		data = append(data, cf.Data...)
+	}
+	require.Equal(t, ticket, data)
+}
+
 func TestPackFramesNotRetransmitted(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	tp := newTestPacketPacker(t, mockCtrl, protocol.PerspectiveServer)

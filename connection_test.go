@@ -1505,13 +1505,14 @@ func TestConnectionHandshakeServer(t *testing.T) {
 		t.Fatal("timeout")
 	}
 
-	var foundSessionTicket, foundHandshakeDone, foundNewToken bool
+	assert.Equal(t,
+		&wire.CryptoFrame{Data: []byte("session ticket")},
+		tc.conn.cryptoStreamManager.PopCryptoFrame(protocol.Encryption1RTT, protocol.MaxByteCount),
+	)
+	var foundHandshakeDone, foundNewToken bool
 	frames, _ := tc.conn.framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	for _, frame := range frames {
 		switch f := frame.Frame.(type) {
-		case *wire.CryptoFrame:
-			assert.Equal(t, []byte("session ticket"), f.Data)
-			foundSessionTicket = true
 		case *wire.HandshakeDoneFrame:
 			foundHandshakeDone = true
 		case *wire.NewTokenFrame:
@@ -1519,7 +1520,6 @@ func TestConnectionHandshakeServer(t *testing.T) {
 			foundNewToken = true
 		}
 	}
-	assert.True(t, foundSessionTicket)
 	assert.True(t, foundHandshakeDone)
 	assert.True(t, foundNewToken)
 
