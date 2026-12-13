@@ -2,8 +2,6 @@ package simnet
 
 import (
 	"math"
-	"net"
-	"sync"
 	"time"
 
 	"github.com/quic-go/quic-go/internal/protocol"
@@ -23,12 +21,8 @@ type codelPacket struct {
 // codelQueue is a FIFO queue managed by CoDel (RFC 8289).
 // Like Linux, it marks ECN-capable packets CE instead of dropping them.
 type codelQueue struct {
-	mtu int
-
-	mu        sync.Mutex
-	packets   []codelPacket
-	closed    bool
-	newPacket chan struct{}
+	mtu     int
+	packets []codelPacket
 
 	// CoDel state, named as in RFC 8289
 	firstAboveTime time.Time
@@ -39,60 +33,19 @@ type codelQueue struct {
 }
 
 func newCodelQueue(mtu int) *codelQueue {
-	return &codelQueue{
-		mtu:       mtu,
-		newPacket: make(chan struct{}, 1),
-	}
+	return &codelQueue{mtu: mtu}
 }
 
 // Enqueue adds a packet to the queue. It drops the packet if the queue is full.
-func (q *codelQueue) Enqueue(p Packet) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-
-	if q.closed || len(q.packets) >= codelLimitPackets {
+func (q *codelQueue) Enqueue(p Packet, now time.Time) {
+	if len(q.packets) >= codelLimitPackets {
 		return
 	}
-	q.packets = append(q.packets, codelPacket{Packet: p, enqueued: time.Now()})
-
-	select {
-	case q.newPacket <- struct{}{}:
-	default:
-	}
+	q.packets = append(q.packets, codelPacket{Packet: p, enqueued: now})
 }
 
-// Dequeue blocks until a packet can be sent.
-// It returns net.ErrClosed once the queue is closed.
-func (q *codelQueue) Dequeue() (Packet, error) {
-	for {
-		q.mu.Lock()
-		if q.closed {
-			q.mu.Unlock()
-			return Packet{}, net.ErrClosed
-		}
-		var p *Packet
-		if len(q.packets) > 0 {
-			p = q.dequeue(time.Now())
-		}
-		q.mu.Unlock()
-		if p != nil {
-			return *p, nil
-		}
-		<-q.newPacket
-	}
-}
-
-// Close unblocks Dequeue.
-func (q *codelQueue) Close() {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-
-	q.closed = true
-	close(q.newPacket)
-}
-
-// dequeue is RFC 8289's dequeue(). It returns nil if the queue is empty.
-func (q *codelQueue) dequeue(now time.Time) *Packet {
+// Dequeue is RFC 8289's dequeue(). It returns nil if the queue is empty.
+func (q *codelQueue) Dequeue(now time.Time) *Packet {
 	p, okToDrop := q.doDequeue(now)
 	if q.dropping {
 		if !okToDrop {

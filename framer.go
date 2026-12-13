@@ -1,7 +1,6 @@
 package quic
 
 import (
-	"slices"
 	"sync"
 
 	"github.com/quic-go/quic-go/internal/ackhandler"
@@ -37,7 +36,7 @@ const (
 
 type streamFrameGetter interface {
 	priority() (urgency int8, incremental bool, generation uint32)
-	popStreamFrame(protocol.ByteCount, protocol.Version) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame, sendState)
+	popStreamFrame(protocol.ByteCount, protocol.Version) (ackhandler.StreamFrame, ackhandler.Frame, sendState)
 	popRetransmissionFrame(protocol.ByteCount, protocol.Version) (ackhandler.StreamFrame, bool)
 }
 
@@ -85,11 +84,20 @@ type framer struct {
 	pathResponses      []*wire.PathResponseFrame
 	connFlowController *connectionFlowController
 
-	maxStreamsUni        protocol.StreamNum // the latest MAX_STREAMS limit
-	maxStreamsBidi       protocol.StreamNum // the latest MAX_STREAMS limit
-	maxStreamsUniQueued  bool               // a MAX_STREAMS frame needs to be sent
-	maxStreamsBidiQueued bool               // a MAX_STREAMS frame needs to be sent
-	maxDataQueued        bool               // a MAX_DATA frame needs to be sent
+	maxStreamsUni      protocol.StreamNum  // the latest MAX_STREAMS limit
+	maxStreamsBidi     protocol.StreamNum  // the latest MAX_STREAMS limit
+	streamsBlockedUni  protocol.StreamNum  // the stream limit of the latest STREAMS_BLOCKED update
+	streamsBlockedBidi protocol.StreamNum  // the stream limit of the latest STREAMS_BLOCKED update
+	newToken           *wire.NewTokenFrame // the latest NEW_TOKEN frame
+
+	// The flags are grouped at the end, so they don't add padding.
+	maxStreamsUniQueued      bool // a MAX_STREAMS frame needs to be sent
+	maxStreamsBidiQueued     bool // a MAX_STREAMS frame needs to be sent
+	maxDataQueued            bool // a MAX_DATA frame needs to be sent
+	dataBlockedQueued        bool // a DATA_BLOCKED frame needs to be sent
+	streamsBlockedUniQueued  bool // a STREAMS_BLOCKED frame needs to be sent
+	streamsBlockedBidiQueued bool // a STREAMS_BLOCKED frame needs to be sent
+	newTokenQueued           bool // a NEW_TOKEN frame needs to be sent
 
 	queuedTooManyControlFrames bool
 }
@@ -107,7 +115,8 @@ func newFramer(connFlowController *connectionFlowController) *framer {
 func (f *framer) HasData() bool {
 	f.controlFrameMutex.Lock()
 	hasControlFrames := len(f.streamsWithControlFrames) > 0 || len(f.controlFrames) > 0 || len(f.pathResponses) > 0 ||
-		f.maxStreamsUniQueued || f.maxStreamsBidiQueued || f.maxDataQueued
+		f.maxStreamsUniQueued || f.maxStreamsBidiQueued || f.maxDataQueued || f.dataBlockedQueued ||
+		f.streamsBlockedUniQueued || f.streamsBlockedBidiQueued || f.newTokenQueued
 	f.controlFrameMutex.Unlock()
 
 	if hasControlFrames {
@@ -148,6 +157,22 @@ func (f *framer) QueueControlFrame(frame wire.Frame) {
 	f.controlFrames = append(f.controlFrames, frame)
 }
 
+// UpdateStreamsBlocked sets the stream limit for a stream type.
+// If blocked, it queues a STREAMS_BLOCKED frame, otherwise it drops a queued one.
+func (f *framer) UpdateStreamsBlocked(t protocol.StreamType, limit protocol.StreamNum, blocked bool) {
+	f.controlFrameMutex.Lock()
+	defer f.controlFrameMutex.Unlock()
+
+	switch t {
+	case protocol.StreamTypeUni:
+		f.streamsBlockedUni = limit
+		f.streamsBlockedUniQueued = blocked
+	case protocol.StreamTypeBidi:
+		f.streamsBlockedBidi = limit
+		f.streamsBlockedBidiQueued = blocked
+	}
+}
+
 // QueueMaxStreams queues a MAX_STREAMS frame, replacing a queued limit for the same stream type.
 func (f *framer) QueueMaxStreams(t protocol.StreamType, num protocol.StreamNum) {
 	f.controlFrameMutex.Lock()
@@ -171,6 +196,15 @@ func (f *framer) QueueMaxData() {
 	f.maxDataQueued = true
 }
 
+// QueueNewToken queues a NEW_TOKEN frame, replacing a queued token.
+func (f *framer) QueueNewToken(token []byte) {
+	f.controlFrameMutex.Lock()
+	defer f.controlFrameMutex.Unlock()
+
+	f.newToken = &wire.NewTokenFrame{Token: token}
+	f.newTokenQueued = true
+}
+
 // AppendStreamFrames appends STREAM frames, retransmitting lost STREAM data before sending new STREAM data.
 // If a stream or the connection becomes blocked on flow control,
 // the respective STREAM_DATA_BLOCKED or DATA_BLOCKED frame is appended to frames.
@@ -180,9 +214,6 @@ func (f *framer) AppendStreamFrames(
 	maxLen protocol.ByteCount,
 	v protocol.Version,
 ) ([]ackhandler.Frame, []ackhandler.StreamFrame, protocol.ByteCount) {
-	// STREAM_DATA_BLOCKED and DATA_BLOCKED frames that don't fit are queued as control frames
-	f.controlFrameMutex.Lock()
-
 	var lastFrame ackhandler.StreamFrame
 	var controlFrameLen, streamFrameLen protocol.ByteCount
 	// set if a stream sent new data, or has data but is blocked on stream flow control
@@ -243,17 +274,12 @@ retransmissions:
 					hasData = true
 				}
 			}
-			// If the stream just became blocked on stream flow control, attempt to pack the
-			// STREAM_DATA_BLOCKED into the same packet.
-			if blocked != nil {
+			// If the stream just became blocked on stream flow control,
+			// it returns a STREAM_DATA_BLOCKED frame if that fits into the packet.
+			if blocked.Frame != nil {
 				hasData = true
-				l := blocked.Length(v)
-				// In case it doesn't fit, queue it for the next packet.
-				if maxLen < l {
-					f.controlFrames = append(f.controlFrames, blocked)
-					break
-				}
-				frames = append(frames, ackhandler.Frame{Frame: blocked})
+				l := blocked.Frame.Length(v)
+				frames = append(frames, blocked)
 				maxLen -= l
 				controlFrameLen += l
 			}
@@ -264,15 +290,16 @@ retransmissions:
 		l := blocked.Length(v)
 		// In case it doesn't fit, queue it for the next packet.
 		if maxLen >= l {
-			frames = append(frames, ackhandler.Frame{Frame: blocked})
+			frames = append(frames, ackhandler.Frame{Frame: blocked, Handler: (*framerDataBlockedHandler)(f)})
 			controlFrameLen += l
 		} else {
-			f.controlFrames = append(f.controlFrames, blocked)
+			f.controlFrameMutex.Lock()
+			f.dataBlockedQueued = true
+			f.controlFrameMutex.Unlock()
 		}
 	}
 
 	f.mutex.Unlock()
-	f.controlFrameMutex.Unlock()
 
 	if lastFrame.Frame != nil {
 		// account for the smaller size of the last STREAM frame
@@ -340,6 +367,37 @@ func (f *framer) AppendControlFrames(
 			frames = append(frames, ackhandler.Frame{Frame: frame, Handler: (*framerMaxDataHandler)(f)})
 			length += frameLen
 			f.maxDataQueued = false
+		}
+	}
+	if f.dataBlockedQueued {
+		frame := &wire.DataBlockedFrame{MaximumData: f.connFlowController.SendWindow()}
+		if frameLen := frame.Length(v); length+frameLen <= maxLen {
+			frames = append(frames, ackhandler.Frame{Frame: frame, Handler: (*framerDataBlockedHandler)(f)})
+			length += frameLen
+			f.dataBlockedQueued = false
+		}
+	}
+	if f.streamsBlockedUniQueued {
+		frame := &wire.StreamsBlockedFrame{Type: protocol.StreamTypeUni, StreamLimit: f.streamsBlockedUni}
+		if frameLen := frame.Length(v); length+frameLen <= maxLen {
+			frames = append(frames, ackhandler.Frame{Frame: frame, Handler: (*framerStreamsBlockedHandler)(f)})
+			length += frameLen
+			f.streamsBlockedUniQueued = false
+		}
+	}
+	if f.streamsBlockedBidiQueued {
+		frame := &wire.StreamsBlockedFrame{Type: protocol.StreamTypeBidi, StreamLimit: f.streamsBlockedBidi}
+		if frameLen := frame.Length(v); length+frameLen <= maxLen {
+			frames = append(frames, ackhandler.Frame{Frame: frame, Handler: (*framerStreamsBlockedHandler)(f)})
+			length += frameLen
+			f.streamsBlockedBidiQueued = false
+		}
+	}
+	if f.newTokenQueued {
+		if frameLen := f.newToken.Length(v); length+frameLen <= maxLen {
+			frames = append(frames, ackhandler.Frame{Frame: f.newToken, Handler: (*framerNewTokenHandler)(f)})
+			length += frameLen
+			f.newTokenQueued = false
 		}
 	}
 
@@ -481,6 +539,11 @@ func (f *framer) UpdateSendWindow(offset protocol.ByteCount) {
 		return
 	}
 
+	// The connection is no longer blocked on the limit of a queued DATA_BLOCKED frame.
+	f.controlFrameMutex.Lock()
+	f.dataBlockedQueued = false
+	f.controlFrameMutex.Unlock()
+
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
@@ -512,7 +575,7 @@ func (f *framer) getNextStreamFrame(
 	maxLen protocol.ByteCount,
 	urgency int8,
 	v protocol.Version,
-) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame) {
+) (ackhandler.StreamFrame, ackhandler.Frame) {
 	if f.nonIncrementalStreams[urgency].Empty() || (!f.lastSendWasIncremental[urgency] && !f.incrementalStreams[urgency].Empty()) {
 		return f.getNextIncrementalStreamFrame(maxLen, urgency, v)
 	}
@@ -523,19 +586,19 @@ func (f *framer) getNextIncrementalStreamFrame(
 	maxLen protocol.ByteCount,
 	urgency int8,
 	v protocol.Version,
-) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame) {
+) (ackhandler.StreamFrame, ackhandler.Frame) {
 	queue := &f.incrementalStreams[urgency]
 	if queue.Empty() {
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, ackhandler.Frame{}
 	}
 	entry := queue.PopFront()
 	str, ok := f.activeStreams[entry.id]
 	if !ok {
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, ackhandler.Frame{}
 	}
 	_, _, generation := str.priority()
 	if generation != entry.generation {
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, ackhandler.Frame{}
 	}
 
 	frame, blocked, hasMoreData := f.popStreamFrame(entry.id, str, maxLen, v)
@@ -550,21 +613,21 @@ func (f *framer) getNextNonIncrementalStreamFrame(
 	maxLen protocol.ByteCount,
 	urgency int8,
 	v protocol.Version,
-) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame) {
+) (ackhandler.StreamFrame, ackhandler.Frame) {
 	queue := &f.nonIncrementalStreams[urgency]
 	if queue.Empty() {
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, ackhandler.Frame{}
 	}
 	id, queuedGeneration := queue.Peek()
 	str, ok := f.activeStreams[id]
 	if !ok {
 		queue.Pop()
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, ackhandler.Frame{}
 	}
 	_, _, generation := str.priority()
 	if generation != queuedGeneration {
 		queue.Pop()
-		return ackhandler.StreamFrame{}, nil
+		return ackhandler.StreamFrame{}, ackhandler.Frame{}
 	}
 
 	frame, blocked, hasMoreData := f.popStreamFrame(id, str, maxLen, v)
@@ -580,7 +643,7 @@ func (f *framer) popStreamFrame(
 	str queuedStream,
 	maxLen protocol.ByteCount,
 	v protocol.Version,
-) (ackhandler.StreamFrame, *wire.StreamDataBlockedFrame, bool) {
+) (ackhandler.StreamFrame, ackhandler.Frame, bool) {
 	// For the last STREAM frame, we'll remove the DataLen field later.
 	// Therefore, we can pretend to have more bytes available when popping
 	// the STREAM frame (which will always have the DataLen set).
@@ -623,19 +686,11 @@ func (f *framer) Handle0RTTRejection() {
 	f.maxStreamsUniQueued = false
 	f.maxStreamsBidiQueued = false
 	f.maxDataQueued = false
-
-	var j int
-	for i, frame := range f.controlFrames {
-		switch frame.(type) {
-		case *wire.MaxDataFrame, *wire.MaxStreamDataFrame,
-			*wire.DataBlockedFrame, *wire.StreamDataBlockedFrame, *wire.StreamsBlockedFrame:
-			continue
-		default:
-			f.controlFrames[j] = f.controlFrames[i]
-			j++
-		}
-	}
-	f.controlFrames = slices.Delete(f.controlFrames, j, len(f.controlFrames))
+	f.dataBlockedQueued = false
+	f.streamsBlockedUni = 0
+	f.streamsBlockedBidi = 0
+	f.streamsBlockedUniQueued = false
+	f.streamsBlockedBidiQueued = false
 }
 
 type framerMaxStreamsHandler framer
@@ -675,5 +730,61 @@ func (f *framerMaxDataHandler) OnLost(frame wire.Frame) {
 
 	if frame.(*wire.MaxDataFrame).MaximumData == f.connFlowController.ReceiveWindow() {
 		f.maxDataQueued = true
+	}
+}
+
+type framerDataBlockedHandler framer
+
+var _ ackhandler.FrameHandler = &framerDataBlockedHandler{}
+
+func (f *framerDataBlockedHandler) OnAcked(wire.Frame) {}
+
+// OnLost queues the frame again, unless the peer increased the limit since.
+func (f *framerDataBlockedHandler) OnLost(frame wire.Frame) {
+	f.controlFrameMutex.Lock()
+	defer f.controlFrameMutex.Unlock()
+
+	if frame.(*wire.DataBlockedFrame).MaximumData == f.connFlowController.SendWindow() {
+		f.dataBlockedQueued = true
+	}
+}
+
+type framerStreamsBlockedHandler framer
+
+var _ ackhandler.FrameHandler = &framerStreamsBlockedHandler{}
+
+func (f *framerStreamsBlockedHandler) OnAcked(wire.Frame) {}
+
+// OnLost queues the frame again, unless the peer increased the limit since.
+func (f *framerStreamsBlockedHandler) OnLost(frame wire.Frame) {
+	sbf := frame.(*wire.StreamsBlockedFrame)
+	f.controlFrameMutex.Lock()
+	defer f.controlFrameMutex.Unlock()
+
+	switch sbf.Type {
+	case protocol.StreamTypeUni:
+		if sbf.StreamLimit == f.streamsBlockedUni {
+			f.streamsBlockedUniQueued = true
+		}
+	case protocol.StreamTypeBidi:
+		if sbf.StreamLimit == f.streamsBlockedBidi {
+			f.streamsBlockedBidiQueued = true
+		}
+	}
+}
+
+type framerNewTokenHandler framer
+
+var _ ackhandler.FrameHandler = &framerNewTokenHandler{}
+
+func (f *framerNewTokenHandler) OnAcked(wire.Frame) {}
+
+// OnLost queues the frame again, unless it was superseded by a token for a new client address.
+func (f *framerNewTokenHandler) OnLost(frame wire.Frame) {
+	f.controlFrameMutex.Lock()
+	defer f.controlFrameMutex.Unlock()
+
+	if frame == f.newToken {
+		f.newTokenQueued = true
 	}
 }

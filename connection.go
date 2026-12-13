@@ -553,7 +553,7 @@ func (c *Conn) preSetup(r *pathReceiver) {
 	c.streamsMap = newStreamsMap(
 		c.ctx,
 		c,
-		c.queueControlFrame,
+		c.updateStreamsBlocked,
 		c.queueMaxStreams,
 		c.newFlowController,
 		uint64(c.config.MaxIncomingStreams),
@@ -999,7 +999,7 @@ func (c *Conn) handleHandshakeComplete(now monotime.Time) error {
 	if err != nil {
 		return err
 	}
-	c.queueControlFrame(&wire.NewTokenFrame{Token: token})
+	c.framer.QueueNewToken(token)
 	c.queueControlFrame(&wire.HandshakeDoneFrame{})
 	return nil
 }
@@ -1336,7 +1336,7 @@ func (c *Conn) handleShortHeaderPacket(
 	if err != nil {
 		return true, err
 	}
-	c.queueControlFrame(&wire.NewTokenFrame{Token: token})
+	c.framer.QueueNewToken(token)
 	initialPacketSize := protocol.ByteCount(cmp.Or(c.config.InitialPacketSize, protocol.MinInitialPacketSize))
 	c.sentPacketHandler.MigratedPath(p.rcvTime, initialPacketSize, c.conn.capabilities().ECN)
 	c.maxPayloadSizeEstimate.Store(uint32(estimateMaxPayloadSize(initialPacketSize)))
@@ -3194,6 +3194,11 @@ func (c *Conn) queueMaxStreams(t protocol.StreamType, num protocol.StreamNum) {
 	c.scheduleSending()
 }
 
+func (c *Conn) updateStreamsBlocked(t protocol.StreamType, limit protocol.StreamNum, blocked bool) {
+	c.framer.UpdateStreamsBlocked(t, limit, blocked)
+	c.scheduleSending()
+}
+
 func (c *Conn) onHasConnectionData() { c.scheduleSending() }
 
 func (c *Conn) onHasStreamData(id protocol.StreamID, str *SendStream) {
@@ -3235,6 +3240,11 @@ func (c *Conn) recordStreamPriorityUpdated(id protocol.StreamID, urgency int8, i
 			Incremental: incremental,
 		})
 	}
+}
+
+func (c *Conn) supportsResetStreamAt() bool {
+	p := c.peerParams.Load()
+	return p != nil && p.EnableResetStreamAt
 }
 
 // SendDatagram sends a message using a QUIC datagram, as specified in RFC 9221,

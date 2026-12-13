@@ -53,7 +53,7 @@ func expectedFrameHeaderLen(strID protocol.StreamID, offset protocol.ByteCount) 
 func TestSendStreamSetup(t *testing.T) {
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 	ctx := context.WithValue(context.Background(), "foo", "bar")
-	str := newSendStream(ctx, 1337, nil, mockFC, false)
+	str := newSendStream(ctx, 1337, nil, mockFC)
 	require.NotNil(t, str.Context())
 	require.Equal(t, "bar", str.Context().Value("foo"))
 	require.Equal(t, protocol.StreamID(1337), str.StreamID())
@@ -62,7 +62,7 @@ func TestSendStreamSetup(t *testing.T) {
 func TestSendStreamPriorityGeneration(t *testing.T) {
 	const streamID = protocol.StreamID(42)
 	mockSender := NewMockStreamSender(gomock.NewController(t))
-	str := newSendStream(context.Background(), streamID, mockSender, newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount), false)
+	str := newSendStream(context.Background(), streamID, mockSender, newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount))
 
 	str.SetPriority(defaultUrgency, true)
 	urgency, incremental, generation := str.priority()
@@ -106,7 +106,7 @@ func TestSendStreamWriteData(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 	strWithTimeout := &writerWithTimeout{Writer: str, Timeout: time.Second}
 
 	mockSender.EXPECT().onHasStreamData(streamID, str)
@@ -183,7 +183,7 @@ func TestSendStreamWriteWithLimit(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		mockFC := newTestStreamFlowControllerWithSendWindow(streamID, 56)
 		mockSender := NewMockStreamSender(mockCtrl)
-		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 		mockSender.EXPECT().onHasStreamData(streamID, str).Times(4)
 		_, err := str.Write([]byte("header"))
@@ -255,7 +255,7 @@ func TestSendStreamTryWriteAll(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 	require.NoError(t, str.TryWriteAll(nil))
 	require.NoError(t, str.TryWriteAll([]byte{}))
@@ -278,7 +278,7 @@ func TestSendStreamTryWriteAllFlowControlBlocked(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(streamID, 3)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 	require.ErrorIs(t, str.TryWriteAll([]byte("foobar")), ErrWouldBlock)
 	require.Equal(t, protocol.ByteCount(3), mockFC.SendWindowSize())
@@ -295,7 +295,7 @@ func TestSendStreamTryWriteAllFlowControlBlocked(t *testing.T) {
 		&wire.StreamFrame{StreamID: streamID, Data: []byte("foo"), DataLenPresent: true},
 		frame.Frame,
 	)
-	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 3}, blocked)
+	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 3}, blocked.Frame)
 }
 
 func TestSendStreamTryWriteAllAfterBufferedWrite(t *testing.T) {
@@ -305,7 +305,7 @@ func TestSendStreamTryWriteAllAfterBufferedWrite(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		mockFC := newTestStreamFlowControllerWithSendWindow(streamID, 6)
 		mockSender := NewMockStreamSender(mockCtrl)
-		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 		mockSender.EXPECT().onHasStreamData(streamID, str).Times(2)
 		n, err := str.Write([]byte("foo"))
@@ -326,7 +326,7 @@ func TestSendStreamTryWriteAllAfterBufferedWrite(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		mockFC := newTestStreamFlowControllerWithSendWindow(streamID, 5)
 		mockSender := NewMockStreamSender(mockCtrl)
-		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 		mockSender.EXPECT().onHasStreamData(streamID, str)
 		n, err := str.Write([]byte("foo"))
@@ -350,7 +350,7 @@ func TestSendStreamWriteAfterTryWriteAll(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
 		mockSender := NewMockStreamSender(mockCtrl)
-		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 		mockSender.EXPECT().onHasStreamData(streamID, str).Times(2)
 		require.NoError(t, str.TryWriteAll([]byte("foo")))
@@ -401,7 +401,7 @@ func TestSendStreamLargeTryWriteAll(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 	data := make([]byte, 10*protocol.MaxPacketBufferSize)
 	for i := range data {
@@ -429,7 +429,7 @@ func TestSendStreamTryWriteAllWhileSending(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 	mockSender.EXPECT().onHasStreamData(streamID, str).AnyTimes()
 
 	data := make([]byte, 20*protocol.MaxPacketBufferSize)
@@ -477,7 +477,7 @@ func TestSendStreamResetFinalSizeIncludesReservedData(t *testing.T) {
 			mockCtrl := gomock.NewController(t)
 			mockFC := newTestStreamFlowControllerWithSendWindow(streamID, 100)
 			mockSender := NewMockStreamSender(mockCtrl)
-			str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+			str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 			mockSender.EXPECT().onHasStreamData(streamID, str)
 			require.NoError(t, str.TryWriteAll(make([]byte, 100)))
@@ -503,7 +503,7 @@ func TestSendStreamConnectionBlocked(t *testing.T) {
 	mockSender.EXPECT().onHasStreamData(gomock.Any(), gomock.Any()).AnyTimes()
 	newStream := func(id protocol.StreamID) *SendStream {
 		fc := newStreamFlowController(id, connFC, 0, 0, protocol.MaxByteCount, nil, nil)
-		return newSendStream(context.Background(), id, mockSender, fc, false)
+		return newSendStream(context.Background(), id, mockSender, fc)
 	}
 
 	str1 := newStream(4)
@@ -530,7 +530,8 @@ func TestSendStreamSetReliableBoundaryAfterTryWriteAll(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(streamID, 100)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, true)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
+	mockSender.EXPECT().supportsResetStreamAt().Return(true).AnyTimes()
 
 	mockSender.EXPECT().onHasStreamData(streamID, str)
 	require.NoError(t, str.TryWriteAll(make([]byte, 100)))
@@ -560,7 +561,7 @@ func TestSendStreamLargeWrites(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 		mockSender := NewMockStreamSender(mockCtrl)
-		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 		mockSender.EXPECT().onHasStreamData(streamID, str)
 		data := make([]byte, 5000)
@@ -628,7 +629,7 @@ func TestSendStreamLargeWriteBlocking(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 		mockSender := NewMockStreamSender(mockCtrl)
-		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 		mockSender.EXPECT().onHasStreamData(streamID, str).Times(2)
 		_, err := (&writerWithTimeout{Writer: str, Timeout: time.Second}).Write([]byte("foobar"))
@@ -674,7 +675,7 @@ func TestSendStreamCopyData(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 	strWithTimeout := &writerWithTimeout{Writer: str, Timeout: time.Second}
 
 	// for small writes
@@ -694,7 +695,7 @@ func TestSendStreamDeadlineInThePast(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), 42, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), 42, mockSender, mockFC)
 
 	// no data is written when the deadline is in the past
 	require.NoError(t, str.SetWriteDeadline(time.Now().Add(-time.Second)))
@@ -718,7 +719,7 @@ func TestSendStreamDeadlineRemoval(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 		mockSender := NewMockStreamSender(mockCtrl)
-		str := newSendStream(context.Background(), 42, mockSender, mockFC, false)
+		str := newSendStream(context.Background(), 42, mockSender, mockFC)
 
 		deadline := time.Second
 		require.NoError(t, str.SetWriteDeadline(time.Now().Add(deadline)))
@@ -775,7 +776,7 @@ func TestSendStreamDeadlineExtension(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 		mockSender := NewMockStreamSender(mockCtrl)
-		str := newSendStream(context.Background(), 42, mockSender, mockFC, false)
+		str := newSendStream(context.Background(), 42, mockSender, mockFC)
 
 		deadline := time.Minute
 		require.NoError(t, str.SetWriteDeadline(time.Now().Add(deadline)))
@@ -819,7 +820,7 @@ func TestSendStreamClose(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 	strWithTimeout := &writerWithTimeout{Writer: str, Timeout: time.Second}
 
 	mockSender.EXPECT().onHasStreamData(streamID, str).Times(2)
@@ -875,7 +876,7 @@ func TestSendStreamImmediateClose(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 	mockSender.EXPECT().onHasStreamData(streamID, str)
 	require.NoError(t, str.Close())
 	frame, _, state := str.popStreamFrame(expectedFrameHeaderLen(streamID, 13)+3, protocol.Version1)
@@ -891,7 +892,7 @@ func TestSendStreamFlowControlBlocked(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, 3)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 	mockSender.EXPECT().onHasStreamData(streamID, str)
 	_, err := str.Write([]byte("foobar"))
@@ -903,16 +904,27 @@ func TestSendStreamFlowControlBlocked(t *testing.T) {
 		&wire.StreamFrame{StreamID: streamID, Data: []byte("foo"), DataLenPresent: true},
 		frame.Frame,
 	)
-	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 3}, blocked)
+	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 3}, blocked.Frame)
 
+	// a lost frame is sent again while the stream is blocked on the same limit
+	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
+	blocked.Handler.OnLost(blocked.Frame)
+	cf, ok, _ := str.getControlFrame(monotime.Now())
+	require.True(t, ok)
+	require.Equal(t, blocked, cf)
+	// once the peer increases the limit, neither a queued nor a lost frame is sent again
+	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
+	blocked.Handler.OnLost(blocked.Frame)
 	mockSender.EXPECT().onHasStreamData(streamID, str)
 	str.updateSendWindow(10)
+	blocked.Handler.OnLost(blocked.Frame)
+
 	frame, blocked, state = str.popStreamFrame(protocol.MaxByteCount, protocol.Version1)
 	require.EqualExportedValues(t,
 		&wire.StreamFrame{StreamID: streamID, Offset: 3, Data: []byte("bar"), DataLenPresent: true},
 		frame.Frame,
 	)
-	require.Nil(t, blocked)
+	require.Nil(t, blocked.Frame)
 	require.Equal(t, sendStateIdle, state)
 
 	_, ok, hasMore := str.getControlFrame(monotime.Now())
@@ -920,10 +932,31 @@ func TestSendStreamFlowControlBlocked(t *testing.T) {
 	require.False(t, hasMore)
 }
 
+// A STREAM_DATA_BLOCKED frame that doesn't fit into the packet is sent in the next packet.
+func TestSendStreamFlowControlBlockedFrameTooLarge(t *testing.T) {
+	const streamID protocol.StreamID = 42
+	mockSender := NewMockStreamSender(gomock.NewController(t))
+	str := newSendStream(context.Background(), streamID, mockSender, newTestStreamFlowControllerWithSendWindow(streamID, 3))
+
+	mockSender.EXPECT().onHasStreamData(streamID, str)
+	_, err := str.Write([]byte("foobar"))
+	require.NoError(t, err)
+
+	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
+	frame, blocked, _ := str.popStreamFrame(expectedFrameHeaderLen(streamID, 0)+3, protocol.Version1)
+	require.Equal(t, []byte("foo"), frame.Frame.Data)
+	require.Nil(t, blocked.Frame)
+	cf, ok, _ := str.getControlFrame(monotime.Now())
+	require.True(t, ok)
+	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 3}, cf.Frame)
+	_, ok, _ = str.getControlFrame(monotime.Now())
+	require.False(t, ok)
+}
+
 func TestSendStreamFlowControlBlockedAtZero(t *testing.T) {
 	const streamID protocol.StreamID = 42
 	mockSender := NewMockStreamSender(gomock.NewController(t))
-	str := newSendStream(context.Background(), streamID, mockSender, newTestStreamFlowControllerWithSendWindow(streamID, 0), false)
+	str := newSendStream(context.Background(), streamID, mockSender, newTestStreamFlowControllerWithSendWindow(streamID, 0))
 
 	mockSender.EXPECT().onHasStreamData(streamID, str)
 	_, err := str.Write([]byte("foobar"))
@@ -931,7 +964,7 @@ func TestSendStreamFlowControlBlockedAtZero(t *testing.T) {
 
 	frame, blocked, state := str.popStreamFrame(protocol.MaxByteCount, protocol.Version1)
 	require.Nil(t, frame.Frame)
-	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 0}, blocked)
+	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 0}, blocked.Frame)
 	require.Equal(t, sendStateIdle, state)
 }
 
@@ -941,7 +974,7 @@ func TestSendStreamCloseForShutdown(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 		mockSender := NewMockStreamSender(mockCtrl)
-		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 		strWithTimeout := &writerWithTimeout{Writer: str, Timeout: time.Second}
 
 		mockSender.EXPECT().onHasStreamData(streamID, str)
@@ -999,7 +1032,7 @@ func TestSendStreamUpdateSendWindow(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, 41)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), 42, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), 42, mockSender, mockFC)
 
 	mockSender.EXPECT().onHasStreamData(gomock.Any(), str)
 	_, err := str.Write([]byte("foobar"))
@@ -1019,7 +1052,7 @@ func TestSendStreamCancellation(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 		mockSender := NewMockStreamSender(mockCtrl)
-		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 		strWithTimeout := &writerWithTimeout{Writer: str, Timeout: time.Second}
 
 		mockSender.EXPECT().onHasStreamData(streamID, str)
@@ -1033,6 +1066,7 @@ func TestSendStreamCancellation(t *testing.T) {
 
 		// The stream doesn't support RESET_STREAM_AT.
 		// Setting the reliable boundary has no effect.
+		mockSender.EXPECT().supportsResetStreamAt().Return(false).AnyTimes()
 		str.SetReliableBoundary()
 
 		wrote := make(chan struct{})
@@ -1111,7 +1145,7 @@ func TestSendStreamCancellation(t *testing.T) {
 func TestSendStreamCancelWriteBeforeCloseForShutdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		mockSender := NewMockStreamSender(gomock.NewController(t))
-		str := newSendStream(context.Background(), 42, mockSender, newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount), false)
+		str := newSendStream(context.Background(), 42, mockSender, newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount))
 		mockSender.EXPECT().onHasStreamData(protocol.StreamID(42), str)
 		errChan := make(chan error, 1)
 		go func() {
@@ -1134,7 +1168,7 @@ func TestSendStreamCancellationAfterClose(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 	strWithTimeout := &writerWithTimeout{Writer: str, Timeout: time.Second}
 
 	mockSender.EXPECT().onHasStreamData(streamID, str).Times(2)
@@ -1172,7 +1206,7 @@ func testSendStreamCancellationStreamRetransmission(t *testing.T, remote bool) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 	mockSender.EXPECT().onHasStreamData(streamID, str)
 	_, err := (&writerWithTimeout{Writer: str, Timeout: time.Second}).Write([]byte("foobar"))
@@ -1221,7 +1255,7 @@ func TestSendStreamCancellationResetStreamRetransmission(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
 	str.CancelWrite(1337)
@@ -1264,7 +1298,7 @@ func testSendStreamStopSendingAfterWrite(t *testing.T, completeBy string) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 	mockSender.EXPECT().onHasStreamData(streamID, str).MaxTimes(2)
 	_, err := (&writerWithTimeout{Writer: str, Timeout: time.Second}).Write([]byte("foobar"))
@@ -1312,7 +1346,7 @@ func TestSendStreamStopSendingDuringWrite(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 		mockSender := NewMockStreamSender(mockCtrl)
-		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 		mockSender.EXPECT().onHasStreamData(streamID, str).MaxTimes(2)
 		_, err := (&writerWithTimeout{Writer: str, Timeout: time.Second}).Write([]byte("foobar"))
@@ -1389,7 +1423,7 @@ func TestSendStreamConcurrentWriteAndCancel(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 		mockSender := NewMockStreamSender(mockCtrl)
-		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 		mockSender.EXPECT().onHasStreamControlFrame(gomock.Any(), gomock.Any()).MaxTimes(1)
 		mockSender.EXPECT().onHasStreamData(streamID, str).MaxTimes(1)
@@ -1439,7 +1473,7 @@ func TestSendStreamRetransmissions(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 	mockSender.EXPECT().onHasStreamData(streamID, str)
 	_, err := str.Write([]byte("foo"))
@@ -1488,7 +1522,7 @@ func TestSendStreamRetransmissionFraming(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 	mockSender.EXPECT().onHasStreamData(streamID, str)
 	_, err := (&writerWithTimeout{Writer: str, Timeout: time.Second}).Write([]byte("foobar"))
@@ -1533,7 +1567,7 @@ func TestSendStreamRetransmitDataUntilAcknowledged(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockSender := NewMockStreamSender(mockCtrl)
 	mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
 
 	mockSender.EXPECT().onHasStreamData(streamID, str).AnyTimes()
 	mockSender.EXPECT().onHasStreamRetransmission(streamID, str).AnyTimes()
@@ -1595,7 +1629,8 @@ func TestSendStreamResetStreamAtCancelBeforeSend(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, 100)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), 1337, mockSender, mockFC, true)
+	str := newSendStream(context.Background(), 1337, mockSender, mockFC)
+	mockSender.EXPECT().supportsResetStreamAt().Return(true).AnyTimes()
 
 	mockSender.EXPECT().onHasStreamData(protocol.StreamID(1337), str).Times(2)
 	_, err := str.Write([]byte("foobar"))
@@ -1650,7 +1685,9 @@ func TestSendStreamResetStreamAtCancelBeforeSend(t *testing.T) {
 
 func TestSendStreamResetStreamAtEnabledAfterCancel(t *testing.T) {
 	mockSender := NewMockStreamSender(gomock.NewController(t))
-	str := newSendStream(context.Background(), 1337, mockSender, newTestStreamFlowControllerWithSendWindow(1337, 100), false)
+	str := newSendStream(context.Background(), 1337, mockSender, newTestStreamFlowControllerWithSendWindow(1337, 100))
+	var resetStreamAt bool
+	mockSender.EXPECT().supportsResetStreamAt().DoAndReturn(func() bool { return resetStreamAt }).AnyTimes()
 
 	mockSender.EXPECT().onHasStreamData(protocol.StreamID(1337), str)
 	_, err := str.Write([]byte("foobar"))
@@ -1662,7 +1699,7 @@ func TestSendStreamResetStreamAtEnabledAfterCancel(t *testing.T) {
 	require.True(t, ok)
 
 	// the server enables RESET_STREAM_AT after 0-RTT
-	str.enableResetStreamAt()
+	resetStreamAt = true
 	mockSender.EXPECT().onStreamCompleted(protocol.StreamID(1337))
 	cf.Handler.OnAcked(cf.Frame)
 }
@@ -1671,7 +1708,8 @@ func TestSendStreamResetStreamAtCancelAfterSend(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), 1337, mockSender, mockFC, true)
+	str := newSendStream(context.Background(), 1337, mockSender, mockFC)
+	mockSender.EXPECT().supportsResetStreamAt().Return(true).AnyTimes()
 
 	mockSender.EXPECT().onHasStreamData(protocol.StreamID(1337), str).Times(2)
 	_, err := str.Write([]byte("foobar"))
@@ -1737,7 +1775,8 @@ func TestSendStreamResetStreamAtRetransmissions(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), 1337, mockSender, mockFC, true)
+	str := newSendStream(context.Background(), 1337, mockSender, mockFC)
+	mockSender.EXPECT().supportsResetStreamAt().Return(true).AnyTimes()
 
 	// f1: lorem
 	// f2: ipsumdolor (reliable offset: right after the "ipsum")
@@ -1831,7 +1870,8 @@ func TestSendStreamResetStreamAtStopSendingBeforeCancelation(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), 1337, mockSender, mockFC, true)
+	str := newSendStream(context.Background(), 1337, mockSender, mockFC)
+	mockSender.EXPECT().supportsResetStreamAt().Return(true).AnyTimes()
 
 	mockSender.EXPECT().onHasStreamData(protocol.StreamID(1337), str).Times(2)
 	_, err := str.Write([]byte("foobar"))
@@ -1880,7 +1920,8 @@ func testSendStreamResetStreamAtStopSendingAfterCancelation(t *testing.T, loseRe
 	mockCtrl := gomock.NewController(t)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
 	mockSender := NewMockStreamSender(mockCtrl)
-	str := newSendStream(context.Background(), 1337, mockSender, mockFC, true)
+	str := newSendStream(context.Background(), 1337, mockSender, mockFC)
+	mockSender.EXPECT().supportsResetStreamAt().Return(true).AnyTimes()
 
 	mockSender.EXPECT().onHasStreamData(protocol.StreamID(1337), str).Times(3)
 	_, err := str.Write([]byte("foobar"))
@@ -1945,7 +1986,8 @@ func TestSendStreamResetStreamAtAfterClose(t *testing.T) {
 		mockSender.EXPECT().onHasStreamData(gomock.Any(), gomock.Any()).AnyTimes()
 		mockSender.EXPECT().onHasStreamRetransmission(gomock.Any(), gomock.Any()).AnyTimes()
 		mockSender.EXPECT().onHasStreamControlFrame(gomock.Any(), gomock.Any())
-		str := newSendStream(context.Background(), 1337, mockSender, newTestStreamFlowControllerWithSendWindow(1337, 100), true)
+		str := newSendStream(context.Background(), 1337, mockSender, newTestStreamFlowControllerWithSendWindow(1337, 100))
+		mockSender.EXPECT().supportsResetStreamAt().Return(true).AnyTimes()
 		_, err := str.Write([]byte("foo"))
 		require.NoError(t, err)
 		str.SetReliableBoundary()
@@ -1981,7 +2023,8 @@ func TestSendStreamResetStreamAtRandomized(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockSender := NewMockStreamSender(mockCtrl)
 	mockFC := newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount)
-	str := newSendStream(context.Background(), streamID, mockSender, mockFC, true)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
+	mockSender.EXPECT().supportsResetStreamAt().Return(true).AnyTimes()
 
 	mockSender.EXPECT().onHasStreamData(streamID, str).AnyTimes()
 	mockSender.EXPECT().onHasStreamRetransmission(streamID, str).AnyTimes()

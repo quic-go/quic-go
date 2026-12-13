@@ -30,7 +30,7 @@ func testStreamsMapOutgoingOpenAndDelete(t *testing.T, perspective protocol.Pers
 	m := newOutgoingStreamsMap(
 		protocol.StreamTypeBidi,
 		func(id protocol.StreamID) *mockStream { return &mockStream{id: id} },
-		func(f wire.Frame) {},
+		func(protocol.StreamType, protocol.StreamNum, bool) {},
 		perspective,
 	)
 	m.SetMaxStream(protocol.MaxStreamID)
@@ -54,11 +54,6 @@ func testStreamsMapOutgoingOpenAndDelete(t *testing.T, perspective protocol.Pers
 	m.UpdateSendWindow(1000)
 	require.Equal(t, protocol.ByteCount(1000), str1.sendWindow)
 	require.Equal(t, protocol.ByteCount(1000), str2.sendWindow)
-
-	// enable reset stream at
-	m.EnableResetStreamAt()
-	require.True(t, str1.supportsResetStreamAt)
-	require.True(t, str2.supportsResetStreamAt)
 
 	err = m.DeleteStream(firstStream + 1337*4)
 	require.ErrorIs(t, err, &qerr.TransportError{ErrorCode: qerr.StreamStateError})
@@ -89,7 +84,7 @@ func testStreamsMapOutgoingLimits(t *testing.T, perspective protocol.Perspective
 		m := newOutgoingStreamsMap(
 			protocol.StreamTypeUni,
 			func(id protocol.StreamID) *mockStream { return &mockStream{id: id} },
-			func(f wire.Frame) {},
+			func(protocol.StreamType, protocol.StreamNum, bool) {},
 			perspective,
 		)
 		m.SetMaxStream(firstStream)
@@ -163,7 +158,7 @@ func TestStreamsMapOutgoingOpenStreamSyncCancel(t *testing.T) {
 	m := newOutgoingStreamsMap(
 		protocol.StreamTypeUni,
 		func(id protocol.StreamID) *mockStream { return &mockStream{id: id} },
-		func(f wire.Frame) { queued <- struct{}{} },
+		func(protocol.StreamType, protocol.StreamNum, bool) { queued <- struct{}{} },
 		protocol.PerspectiveClient,
 	)
 
@@ -205,7 +200,7 @@ func TestStreamsMapOutgoingConcurrentOpenStreamSync(t *testing.T) {
 		m := newOutgoingStreamsMap(
 			protocol.StreamTypeUni,
 			func(id protocol.StreamID) *mockStream { return &mockStream{id: id} },
-			func(f wire.Frame) {},
+			func(protocol.StreamType, protocol.StreamNum, bool) {},
 			protocol.PerspectiveClient,
 		)
 
@@ -262,7 +257,7 @@ func TestStreamsMapOutgoingClosing(t *testing.T) {
 		m := newOutgoingStreamsMap(
 			protocol.StreamTypeUni,
 			func(id protocol.StreamID) *mockStream { return &mockStream{id: id} },
-			func(f wire.Frame) {},
+			func(protocol.StreamType, protocol.StreamNum, bool) {},
 			protocol.PerspectiveServer,
 		)
 
@@ -299,11 +294,18 @@ func TestStreamsMapOutgoingClosing(t *testing.T) {
 
 func TestStreamsMapOutgoingBlockedFrames(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var frameQueue []wire.Frame
+		type update struct {
+			limit   protocol.StreamNum
+			blocked bool
+		}
+		var updates []update
 		m := newOutgoingStreamsMap(
 			protocol.StreamTypeBidi,
 			func(id protocol.StreamID) *mockStream { return &mockStream{id: id} },
-			func(f wire.Frame) { frameQueue = append(frameQueue, f) },
+			func(typ protocol.StreamType, limit protocol.StreamNum, blocked bool) {
+				require.Equal(t, protocol.StreamTypeBidi, typ)
+				updates = append(updates, update{limit: limit, blocked: blocked})
+			},
 			protocol.PerspectiveClient,
 		)
 
@@ -312,20 +314,18 @@ func TestStreamsMapOutgoingBlockedFrames(t *testing.T) {
 			_, err := m.OpenStream()
 			require.NoError(t, err)
 		}
-		require.Empty(t, frameQueue)
+		require.Empty(t, updates)
 
 		_, err := m.OpenStream()
 		require.ErrorIs(t, err, &StreamLimitReachedError{})
-		require.Equal(t, []wire.Frame{
-			&wire.StreamsBlockedFrame{Type: protocol.StreamTypeBidi, StreamLimit: 3},
-		}, frameQueue)
-		frameQueue = frameQueue[:0]
+		require.Equal(t, []update{{limit: 3, blocked: true}}, updates)
+		updates = updates[:0]
 
 		// only a single STREAMS_BLOCKED frame is queued per offset
 		for range 5 {
 			_, err = m.OpenStream()
 			require.ErrorIs(t, err, &StreamLimitReachedError{})
-			require.Empty(t, frameQueue)
+			require.Empty(t, updates)
 		}
 
 		errChan := make(chan error, 3)
@@ -349,10 +349,8 @@ func TestStreamsMapOutgoingBlockedFrames(t *testing.T) {
 				t.Fatal("OpenStreamSync did not return after the stream limit was increased")
 			}
 		}
-		require.Equal(t, []wire.Frame{
-			&wire.StreamsBlockedFrame{Type: protocol.StreamTypeBidi, StreamLimit: 5},
-		}, frameQueue)
-		frameQueue = frameQueue[:0]
+		require.Equal(t, []update{{limit: 5, blocked: true}}, updates)
+		updates = updates[:0]
 
 		// now accept the last stream
 		m.SetMaxStream(protocol.FirstOutgoingBidiStreamClient + 20)
@@ -363,7 +361,8 @@ func TestStreamsMapOutgoingBlockedFrames(t *testing.T) {
 		default:
 			t.Fatal("OpenStreamSync did not return after the stream limit was increased")
 		}
-		require.Empty(t, frameQueue)
+		// the STREAMS_BLOCKED frame for the old limit is dropped
+		require.Equal(t, []update{{limit: 6, blocked: false}}, updates)
 	})
 }
 
@@ -381,7 +380,11 @@ func TestStreamsMapOutgoingRandomizedOpenStreamSync(t *testing.T) {
 		m := newOutgoingStreamsMap(
 			streamType,
 			func(id protocol.StreamID) *mockStream { return &mockStream{id: id} },
-			func(f wire.Frame) { frameQueue <- f },
+			func(typ protocol.StreamType, limit protocol.StreamNum, blocked bool) {
+				if blocked {
+					frameQueue <- &wire.StreamsBlockedFrame{Type: typ, StreamLimit: limit}
+				}
+			},
 			protocol.PerspectiveServer,
 		)
 
@@ -471,7 +474,11 @@ func TestStreamsMapOutgoingRandomizedWithCancellation(t *testing.T) {
 		m := newOutgoingStreamsMap(
 			streamType,
 			func(id protocol.StreamID) *mockStream { return &mockStream{id: id} },
-			func(f wire.Frame) { frameQueue <- f },
+			func(typ protocol.StreamType, limit protocol.StreamNum, blocked bool) {
+				if blocked {
+					frameQueue <- &wire.StreamsBlockedFrame{Type: typ, StreamLimit: limit}
+				}
+			},
 			protocol.PerspectiveClient,
 		)
 
@@ -584,7 +591,7 @@ func testStreamsMapConcurrent(t *testing.T) {
 		m := newOutgoingStreamsMap(
 			protocol.StreamTypeBidi,
 			func(id protocol.StreamID) *mockStream { return &mockStream{id: id} },
-			func(f wire.Frame) {},
+			func(protocol.StreamType, protocol.StreamNum, bool) {},
 			protocol.PerspectiveClient,
 		)
 
