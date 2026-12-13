@@ -30,39 +30,34 @@ func TestConfigValidation(t *testing.T) {
 	})
 
 	t.Run("stream limits", func(t *testing.T) {
-		conf := &Config{
+		conf := populateConfig(&Config{
 			MaxIncomingStreams:    1<<60 + 1,
 			MaxIncomingUniStreams: 1<<60 + 2,
-		}
-		require.NoError(t, validateConfig(conf))
+		})
 		require.Equal(t, int64(1<<60), conf.MaxIncomingStreams)
 		require.Equal(t, int64(1<<60), conf.MaxIncomingUniStreams)
 	})
 
 	t.Run("flow control windows", func(t *testing.T) {
-		conf := &Config{
+		conf := populateConfig(&Config{
 			MaxStreamReceiveWindow:     quicvarint.Max + 1,
 			MaxConnectionReceiveWindow: quicvarint.Max + 2,
-		}
-		require.NoError(t, validateConfig(conf))
+		})
 		require.Equal(t, uint64(quicvarint.Max), conf.MaxStreamReceiveWindow)
 		require.Equal(t, uint64(quicvarint.Max), conf.MaxConnectionReceiveWindow)
 	})
 
 	t.Run("initial packet size", func(t *testing.T) {
 		// not set
-		conf := &Config{InitialPacketSize: 0}
-		require.NoError(t, validateConfig(conf))
+		conf := populateConfig(&Config{InitialPacketSize: 0})
 		require.Zero(t, conf.InitialPacketSize)
 
 		// too small
-		conf = &Config{InitialPacketSize: 10}
-		require.NoError(t, validateConfig(conf))
+		conf = populateConfig(&Config{InitialPacketSize: 10})
 		require.Equal(t, uint16(1200), conf.InitialPacketSize)
 
 		// too large
-		conf = &Config{InitialPacketSize: protocol.MaxPacketBufferSize + 1}
-		require.NoError(t, validateConfig(conf))
+		conf = populateConfig(&Config{InitialPacketSize: protocol.MaxPacketBufferSize + 1})
 		require.Equal(t, uint16(protocol.MaxPacketBufferSize), conf.InitialPacketSize)
 	})
 }
