@@ -1,7 +1,6 @@
 package quic
 
 import (
-	"slices"
 	"sync"
 
 	"github.com/quic-go/quic-go/internal/ackhandler"
@@ -92,6 +91,11 @@ type framer struct {
 	maxDataQueued        bool               // a MAX_DATA frame needs to be sent
 	dataBlockedQueued    bool               // a DATA_BLOCKED frame needs to be sent
 
+	streamsBlockedUni        protocol.StreamNum // the stream limit of the latest STREAMS_BLOCKED update
+	streamsBlockedBidi       protocol.StreamNum // the stream limit of the latest STREAMS_BLOCKED update
+	streamsBlockedUniQueued  bool               // a STREAMS_BLOCKED frame needs to be sent
+	streamsBlockedBidiQueued bool               // a STREAMS_BLOCKED frame needs to be sent
+
 	queuedTooManyControlFrames bool
 }
 
@@ -108,7 +112,8 @@ func newFramer(connFlowController *connectionFlowController) *framer {
 func (f *framer) HasData() bool {
 	f.controlFrameMutex.Lock()
 	hasControlFrames := len(f.streamsWithControlFrames) > 0 || len(f.controlFrames) > 0 || len(f.pathResponses) > 0 ||
-		f.maxStreamsUniQueued || f.maxStreamsBidiQueued || f.maxDataQueued || f.dataBlockedQueued
+		f.maxStreamsUniQueued || f.maxStreamsBidiQueued || f.maxDataQueued || f.dataBlockedQueued ||
+		f.streamsBlockedUniQueued || f.streamsBlockedBidiQueued
 	f.controlFrameMutex.Unlock()
 
 	if hasControlFrames {
@@ -147,6 +152,22 @@ func (f *framer) QueueControlFrame(frame wire.Frame) {
 		return
 	}
 	f.controlFrames = append(f.controlFrames, frame)
+}
+
+// UpdateStreamsBlocked sets the stream limit for a stream type.
+// If blocked, it queues a STREAMS_BLOCKED frame, otherwise it drops a queued one.
+func (f *framer) UpdateStreamsBlocked(t protocol.StreamType, limit protocol.StreamNum, blocked bool) {
+	f.controlFrameMutex.Lock()
+	defer f.controlFrameMutex.Unlock()
+
+	switch t {
+	case protocol.StreamTypeUni:
+		f.streamsBlockedUni = limit
+		f.streamsBlockedUniQueued = blocked
+	case protocol.StreamTypeBidi:
+		f.streamsBlockedBidi = limit
+		f.streamsBlockedBidiQueued = blocked
+	}
 }
 
 // QueueMaxStreams queues a MAX_STREAMS frame, replacing a queued limit for the same stream type.
@@ -342,6 +363,22 @@ func (f *framer) AppendControlFrames(
 			frames = append(frames, ackhandler.Frame{Frame: frame, Handler: (*framerDataBlockedHandler)(f)})
 			length += frameLen
 			f.dataBlockedQueued = false
+		}
+	}
+	if f.streamsBlockedUniQueued {
+		frame := &wire.StreamsBlockedFrame{Type: protocol.StreamTypeUni, StreamLimit: f.streamsBlockedUni}
+		if frameLen := frame.Length(v); length+frameLen <= maxLen {
+			frames = append(frames, ackhandler.Frame{Frame: frame, Handler: (*framerStreamsBlockedHandler)(f)})
+			length += frameLen
+			f.streamsBlockedUniQueued = false
+		}
+	}
+	if f.streamsBlockedBidiQueued {
+		frame := &wire.StreamsBlockedFrame{Type: protocol.StreamTypeBidi, StreamLimit: f.streamsBlockedBidi}
+		if frameLen := frame.Length(v); length+frameLen <= maxLen {
+			frames = append(frames, ackhandler.Frame{Frame: frame, Handler: (*framerStreamsBlockedHandler)(f)})
+			length += frameLen
+			f.streamsBlockedBidiQueued = false
 		}
 	}
 
@@ -617,18 +654,10 @@ func (f *framer) Handle0RTTRejection() {
 	f.maxStreamsBidiQueued = false
 	f.maxDataQueued = false
 	f.dataBlockedQueued = false
-
-	var j int
-	for i, frame := range f.controlFrames {
-		switch frame.(type) {
-		case *wire.MaxDataFrame, *wire.MaxStreamDataFrame, *wire.StreamsBlockedFrame:
-			continue
-		default:
-			f.controlFrames[j] = f.controlFrames[i]
-			j++
-		}
-	}
-	f.controlFrames = slices.Delete(f.controlFrames, j, len(f.controlFrames))
+	f.streamsBlockedUni = 0
+	f.streamsBlockedBidi = 0
+	f.streamsBlockedUniQueued = false
+	f.streamsBlockedBidiQueued = false
 }
 
 type framerMaxStreamsHandler framer
@@ -684,5 +713,29 @@ func (f *framerDataBlockedHandler) OnLost(frame wire.Frame) {
 
 	if frame.(*wire.DataBlockedFrame).MaximumData == f.connFlowController.SendWindow() {
 		f.dataBlockedQueued = true
+	}
+}
+
+type framerStreamsBlockedHandler framer
+
+var _ ackhandler.FrameHandler = &framerStreamsBlockedHandler{}
+
+func (f *framerStreamsBlockedHandler) OnAcked(wire.Frame) {}
+
+// OnLost queues the frame again, unless the peer increased the limit since.
+func (f *framerStreamsBlockedHandler) OnLost(frame wire.Frame) {
+	sbf := frame.(*wire.StreamsBlockedFrame)
+	f.controlFrameMutex.Lock()
+	defer f.controlFrameMutex.Unlock()
+
+	switch sbf.Type {
+	case protocol.StreamTypeUni:
+		if sbf.StreamLimit == f.streamsBlockedUni {
+			f.streamsBlockedUniQueued = true
+		}
+	case protocol.StreamTypeBidi:
+		if sbf.StreamLimit == f.streamsBlockedBidi {
+			f.streamsBlockedBidiQueued = true
+		}
 	}
 }

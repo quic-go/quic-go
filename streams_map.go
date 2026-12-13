@@ -26,10 +26,10 @@ type streamsMap struct {
 	maxIncomingUniStreams      uint64
 	requireStreamCreditRelease bool
 
-	sender            streamSender
-	queueControlFrame func(wire.Frame)
-	queueMaxStreams   func(protocol.StreamType, protocol.StreamNum)
-	newFlowController func(protocol.StreamID) *streamFlowController
+	sender               streamSender
+	updateStreamsBlocked func(_ protocol.StreamType, limit protocol.StreamNum, blocked bool)
+	queueMaxStreams      func(protocol.StreamType, protocol.StreamNum)
+	newFlowController    func(protocol.StreamID) *streamFlowController
 
 	mutex               sync.Mutex
 	outgoingBidiStreams *outgoingStreamsMap[*Stream]
@@ -42,7 +42,7 @@ type streamsMap struct {
 func newStreamsMap(
 	ctx context.Context,
 	sender streamSender,
-	queueControlFrame func(wire.Frame),
+	updateStreamsBlocked func(_ protocol.StreamType, limit protocol.StreamNum, blocked bool),
 	queueMaxStreams func(protocol.StreamType, protocol.StreamNum),
 	newFlowController func(protocol.StreamID) *streamFlowController,
 	maxIncomingBidiStreams uint64,
@@ -53,7 +53,7 @@ func newStreamsMap(
 	m := &streamsMap{
 		ctx:                        ctx,
 		perspective:                perspective,
-		queueControlFrame:          queueControlFrame,
+		updateStreamsBlocked:       updateStreamsBlocked,
 		queueMaxStreams:            queueMaxStreams,
 		newFlowController:          newFlowController,
 		maxIncomingBidiStreams:     maxIncomingBidiStreams,
@@ -71,7 +71,7 @@ func (m *streamsMap) initMaps() {
 		func(id protocol.StreamID) *Stream {
 			return newStream(m.ctx, id, m.sender, m.newFlowController(id))
 		},
-		m.queueControlFrame,
+		m.updateStreamsBlocked,
 		m.perspective,
 	)
 	m.incomingBidiStreams = newIncomingStreamsMap(
@@ -89,7 +89,7 @@ func (m *streamsMap) initMaps() {
 		func(id protocol.StreamID) *SendStream {
 			return newSendStream(m.ctx, id, m.sender, m.newFlowController(id))
 		},
-		m.queueControlFrame,
+		m.updateStreamsBlocked,
 		m.perspective,
 	)
 	m.incomingUniStreams = newIncomingStreamsMap(

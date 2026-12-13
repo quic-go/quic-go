@@ -804,6 +804,36 @@ func TestFramerFillPacketMultipleStreams(t *testing.T) {
 	}
 }
 
+func TestFramerStreamsBlocked(t *testing.T) {
+	uni17 := &wire.StreamsBlockedFrame{Type: protocol.StreamTypeUni, StreamLimit: 17}
+	bidi20 := &wire.StreamsBlockedFrame{Type: protocol.StreamTypeBidi, StreamLimit: 20}
+
+	framer := newTestFramer()
+	framer.UpdateStreamsBlocked(protocol.StreamTypeUni, 14, true)
+	framer.UpdateStreamsBlocked(protocol.StreamTypeUni, 17, true)
+	framer.UpdateStreamsBlocked(protocol.StreamTypeBidi, 20, true)
+	require.True(t, framer.HasData())
+	frames, _ := framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.Len(t, frames, 2)
+	require.Equal(t, uni17, frames[0].Frame)
+	require.Equal(t, bidi20, frames[1].Frame)
+	require.False(t, framer.HasData())
+
+	// a lost frame is sent again while blocked on the same limit
+	frames[0].Handler.OnLost(frames[0].Frame)
+	retransmitted, _ := framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.Equal(t, frames[:1], retransmitted)
+
+	// once the peer increases the limit, neither a queued nor a lost frame is sent
+	frames[0].Handler.OnLost(frames[0].Frame)
+	frames[1].Handler.OnLost(frames[1].Frame)
+	framer.UpdateStreamsBlocked(protocol.StreamTypeUni, 23, false)
+	framer.UpdateStreamsBlocked(protocol.StreamTypeBidi, 26, false)
+	frames[0].Handler.OnLost(frames[0].Frame)
+	frames[1].Handler.OnLost(frames[1].Frame)
+	require.False(t, framer.HasData())
+}
+
 func TestFramer0RTTRejection(t *testing.T) {
 	ncid := &wire.NewConnectionIDFrame{
 		SequenceNumber: 10,
@@ -815,7 +845,7 @@ func TestFramer0RTTRejection(t *testing.T) {
 	framer := newFramer(newConnectionFlowController(0, 0, nil, nil, nil))
 	framer.QueueControlFrame(ncid)
 	framer.QueueControlFrame(ping)
-	framer.QueueControlFrame(&wire.StreamsBlockedFrame{StreamLimit: 13})
+	framer.UpdateStreamsBlocked(protocol.StreamTypeBidi, 13, true)
 	framer.QueueMaxStreams(protocol.StreamTypeBidi, 14)
 	framer.QueueMaxData()
 	framer.QueueControlFrame(pc)
