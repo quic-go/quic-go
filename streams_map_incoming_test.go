@@ -158,6 +158,37 @@ func TestStreamsMapIncomingAcceptingStreams(t *testing.T) {
 	})
 }
 
+func TestStreamsMapIncomingConcurrentAcceptStream(t *testing.T) {
+	// The AcceptStream calls might not be waiting yet when the streams are opened.
+	// This only happens occasionally, so we repeat the test.
+	for range 2000 {
+		synctest.Test(t, func(t *testing.T) {
+			m := newIncomingStreamsMap(
+				protocol.StreamTypeUni,
+				func(id protocol.StreamID) *mockStream { return &mockStream{id: id} },
+				5,
+				false,
+				func(protocol.StreamType, protocol.StreamNum) {},
+				protocol.PerspectiveClient,
+			)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			errChan := make(chan error, 2)
+			for range 2 {
+				go func() {
+					_, err := m.AcceptStream(ctx)
+					errChan <- err
+				}()
+			}
+			// opens two streams
+			_, err := m.GetOrOpenStream(protocol.FirstIncomingUniStreamClient + 4)
+			require.NoError(t, err)
+			synctest.Wait()
+			require.Len(t, errChan, 2)
+		})
+	}
+}
+
 func TestStreamsMapIncomingDeletingStreams(t *testing.T) {
 	t.Run("client", func(t *testing.T) {
 		testStreamsMapIncomingDeletingStreams(t, protocol.PerspectiveClient, protocol.FirstIncomingUniStreamClient)
