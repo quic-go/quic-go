@@ -12,7 +12,7 @@ import (
 )
 
 func TestConnIDManagerInitialConnID(t *testing.T) {
-	m := newConnIDManager(protocol.ParseConnectionID([]byte{1, 2, 3, 4}), nil, nil, nil)
+	m := newConnIDManager(protocol.ParseConnectionID([]byte{1, 2, 3, 4}), nil, nil)
 	require.Equal(t, protocol.ParseConnectionID([]byte{1, 2, 3, 4}), m.Get())
 	require.Equal(t, protocol.ParseConnectionID([]byte{1, 2, 3, 4}), m.Get())
 	m.ChangeInitialConnID(protocol.ParseConnectionID([]byte{5, 6, 7, 8}))
@@ -24,7 +24,6 @@ func TestConnIDManagerAddConnIDs(t *testing.T) {
 		protocol.ParseConnectionID([]byte{1, 2, 3, 4}),
 		func(protocol.StatelessResetToken) {},
 		func(protocol.StatelessResetToken) {},
-		func(wire.Frame) {},
 	)
 	f1 := &wire.NewConnectionIDFrame{
 		SequenceNumber:      1,
@@ -73,7 +72,6 @@ func TestConnIDManagerLimit(t *testing.T) {
 		protocol.ParseConnectionID([]byte{1, 2, 3, 4}),
 		func(protocol.StatelessResetToken) {},
 		func(protocol.StatelessResetToken) {},
-		func(f wire.Frame) {},
 	)
 	for i := uint8(1); i < protocol.MaxActiveConnectionIDs; i++ {
 		require.NoError(t, m.Add(&wire.NewConnectionIDFrame{
@@ -93,12 +91,10 @@ func TestConnIDManagerLimit(t *testing.T) {
 }
 
 func TestConnIDManagerRetiringConnectionIDs(t *testing.T) {
-	var frameQueue []wire.Frame
 	m := newConnIDManager(
 		protocol.ParseConnectionID([]byte{1, 2, 3, 4}),
 		func(protocol.StatelessResetToken) {},
 		func(protocol.StatelessResetToken) {},
-		func(f wire.Frame) { frameQueue = append(frameQueue, f) },
 	)
 	require.NoError(t, m.Add(&wire.NewConnectionIDFrame{
 		SequenceNumber: 10,
@@ -108,7 +104,7 @@ func TestConnIDManagerRetiringConnectionIDs(t *testing.T) {
 		SequenceNumber: 13,
 		ConnectionID:   protocol.ParseConnectionID([]byte{2, 3, 4, 5}),
 	}))
-	require.Empty(t, frameQueue)
+	require.Empty(t, sendAndAckRetireFrames(m))
 	require.NoError(t, m.Add(&wire.NewConnectionIDFrame{
 		RetirePriorTo:  14,
 		SequenceNumber: 17,
@@ -118,27 +114,24 @@ func TestConnIDManagerRetiringConnectionIDs(t *testing.T) {
 		&wire.RetireConnectionIDFrame{SequenceNumber: 10},
 		&wire.RetireConnectionIDFrame{SequenceNumber: 13},
 		&wire.RetireConnectionIDFrame{SequenceNumber: 0},
-	}, frameQueue)
+	}, sendAndAckRetireFrames(m))
 	require.Equal(t, protocol.ParseConnectionID([]byte{3, 4, 5, 6}), m.Get())
-	frameQueue = nil
 
 	// a reordered connection ID is immediately retired
 	require.NoError(t, m.Add(&wire.NewConnectionIDFrame{
 		SequenceNumber: 12,
 		ConnectionID:   protocol.ParseConnectionID([]byte{5, 6, 7, 8}),
 	}))
-	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 12}}, frameQueue)
+	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 12}}, sendAndAckRetireFrames(m))
 	require.Equal(t, protocol.ParseConnectionID([]byte{3, 4, 5, 6}), m.Get())
 }
 
 func TestConnIDManagerHandshakeCompletion(t *testing.T) {
-	var frameQueue []wire.Frame
 	var addedTokens, removedTokens []protocol.StatelessResetToken
 	m := newConnIDManager(
 		protocol.ParseConnectionID([]byte{1, 2, 3, 4}),
 		func(token protocol.StatelessResetToken) { addedTokens = append(addedTokens, token) },
 		func(token protocol.StatelessResetToken) { removedTokens = append(removedTokens, token) },
-		func(f wire.Frame) { frameQueue = append(frameQueue, f) },
 	)
 	m.SetStatelessResetToken(protocol.StatelessResetToken{16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1})
 	require.Equal(t, []protocol.StatelessResetToken{{16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1}}, addedTokens)
@@ -152,7 +145,7 @@ func TestConnIDManagerHandshakeCompletion(t *testing.T) {
 	require.Equal(t, protocol.ParseConnectionID([]byte{1, 2, 3, 4}), m.Get())
 	m.SetHandshakeComplete()
 	require.Equal(t, protocol.ParseConnectionID([]byte{4, 3, 2, 1}), m.Get())
-	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 0}}, frameQueue)
+	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 0}}, sendAndAckRetireFrames(m))
 	require.Equal(t, []protocol.StatelessResetToken{{16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1}}, removedTokens)
 }
 
@@ -164,13 +157,11 @@ func TestConnIDManagerConnIDRotation(t *testing.T) {
 		return token
 	}
 
-	var frameQueue []wire.Frame
 	var addedTokens, removedTokens []protocol.StatelessResetToken
 	m := newConnIDManager(
 		protocol.ParseConnectionID([]byte{1, 2, 3, 4}),
 		func(token protocol.StatelessResetToken) { addedTokens = append(addedTokens, token) },
 		func(token protocol.StatelessResetToken) { removedTokens = append(removedTokens, token) },
-		func(f wire.Frame) { frameQueue = append(frameQueue, f) },
 	)
 	// the first connection ID is used as soon as the handshake is complete
 	m.SetHandshakeComplete()
@@ -181,7 +172,7 @@ func TestConnIDManagerConnIDRotation(t *testing.T) {
 		StatelessResetToken: toToken(protocol.ParseConnectionID([]byte{4, 3, 2, 1})),
 	}))
 	require.Equal(t, firstConnID, m.Get())
-	frameQueue = nil
+	sendAndAckRetireFrames(m)
 	require.True(t, m.IsActiveStatelessResetToken(toToken(firstConnID)))
 	require.Equal(t, addedTokens, []protocol.StatelessResetToken{toToken(firstConnID)})
 	addedTokens = addedTokens[:0]
@@ -204,12 +195,12 @@ func TestConnIDManagerConnIDRotation(t *testing.T) {
 
 	var counter int
 	for {
-		require.Empty(t, frameQueue)
+		require.Empty(t, sendAndAckRetireFrames(m))
 		m.SentPacket()
 		counter++
 		if connID := m.Get(); connID != firstConnID {
 			require.Equal(t, queuedConnIDs[0], m.Get())
-			require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 1}}, frameQueue)
+			require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 1}}, sendAndAckRetireFrames(m))
 			require.Equal(t, removedTokens, []protocol.StatelessResetToken{toToken(firstConnID)})
 			require.Equal(t, addedTokens, []protocol.StatelessResetToken{toToken(connID)})
 			addedTokens = addedTokens[:0]
@@ -223,24 +214,21 @@ func TestConnIDManagerConnIDRotation(t *testing.T) {
 	}
 	require.GreaterOrEqual(t, counter, protocol.PacketsPerConnectionID/2)
 	require.LessOrEqual(t, counter, protocol.PacketsPerConnectionID*3/2)
-	frameQueue = nil
 
 	// now receive connection ID 2
 	require.NoError(t, m.Add(&wire.NewConnectionIDFrame{
 		SequenceNumber: 2,
 		ConnectionID:   protocol.ParseConnectionID([]byte{2, 3, 4, 5}),
 	}))
-	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 2}}, frameQueue)
+	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 2}}, sendAndAckRetireFrames(m))
 }
 
 func TestConnIDManagerPathMigration(t *testing.T) {
-	var frameQueue []wire.Frame
 	var addedTokens, removedTokens []protocol.StatelessResetToken
 	m := newConnIDManager(
 		protocol.ParseConnectionID([]byte{1, 2, 3, 4}),
 		func(token protocol.StatelessResetToken) { addedTokens = append(addedTokens, token) },
 		func(token protocol.StatelessResetToken) { removedTokens = append(removedTokens, token) },
-		func(f wire.Frame) { frameQueue = append(frameQueue, f) },
 	)
 
 	// no connection ID available yet
@@ -287,9 +275,8 @@ func TestConnIDManagerPathMigration(t *testing.T) {
 		ConnectionID:        protocol.ParseConnectionID([]byte{6, 5, 4, 3}),
 		StatelessResetToken: protocol.StatelessResetToken{6, 5, 4, 3, 6, 5, 4, 3},
 	}))
-	require.Len(t, frameQueue, 2)
+	require.Len(t, sendAndAckRetireFrames(m), 2)
 	require.Equal(t, []protocol.StatelessResetToken{{4, 3, 2, 1, 4, 3, 2, 1}}, removedTokens)
-	frameQueue = nil
 	removedTokens = removedTokens[:0]
 
 	require.Equal(t, protocol.ParseConnectionID([]byte{6, 5, 4, 3}), m.Get())
@@ -304,7 +291,7 @@ func TestConnIDManagerPathMigration(t *testing.T) {
 	// Manually retiring the connection ID does nothing.
 	// Path 1 doesn't have a connection ID anymore.
 	m.RetireConnIDForPath(1)
-	require.Empty(t, frameQueue)
+	require.Empty(t, sendAndAckRetireFrames(m))
 	_, ok = m.GetConnIDForPath(1)
 	require.False(t, ok)
 	require.Empty(t, removedTokens)
@@ -324,7 +311,7 @@ func TestConnIDManagerPathMigration(t *testing.T) {
 
 	// a RETIRE_CONNECTION_ID frame for path 1 is queued when retiring the connection ID
 	m.RetireConnIDForPath(1)
-	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 4}}, frameQueue)
+	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 4}}, sendAndAckRetireFrames(m))
 	require.Equal(t, []protocol.StatelessResetToken{{16, 15, 14, 13}}, removedTokens)
 	removedTokens = removedTokens[:0]
 	require.False(t, m.IsActiveStatelessResetToken(protocol.StatelessResetToken{16, 15, 14, 13}))
@@ -337,12 +324,10 @@ func TestConnIDManagerPathMigration(t *testing.T) {
 }
 
 func TestConnIDManagerRetirePriorToReordered(t *testing.T) {
-	var frameQueue []wire.Frame
 	m := newConnIDManager(
 		protocol.ParseConnectionID([]byte{0, 0, 0, 0}),
 		func(protocol.StatelessResetToken) {},
 		func(protocol.StatelessResetToken) {},
-		func(f wire.Frame) { frameQueue = append(frameQueue, f) },
 	)
 	require.NoError(t, m.Add(&wire.NewConnectionIDFrame{SequenceNumber: 1, ConnectionID: protocol.ParseConnectionID([]byte{1, 1, 1, 1})}))
 	require.NoError(t, m.Add(&wire.NewConnectionIDFrame{SequenceNumber: 3, ConnectionID: protocol.ParseConnectionID([]byte{3, 3, 3, 3})}))
@@ -351,7 +336,7 @@ func TestConnIDManagerRetirePriorToReordered(t *testing.T) {
 	require.Equal(t, protocol.ParseConnectionID([]byte{1, 1, 1, 1}), m.Get())
 	_, ok := m.GetConnIDForPath(1)
 	require.True(t, ok)
-	frameQueue = nil
+	sendAndAckRetireFrames(m)
 
 	// The peer retransmits the lost frame for connection ID 2, with an increased Retire Prior To.
 	// Connection ID 2 was skipped and is retired, so there's no connection ID to replace connection ID 1 yet.
@@ -360,23 +345,20 @@ func TestConnIDManagerRetirePriorToReordered(t *testing.T) {
 		RetirePriorTo:  2,
 		ConnectionID:   protocol.ParseConnectionID([]byte{2, 2, 2, 2}),
 	}))
-	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 2}}, frameQueue)
+	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 2}}, sendAndAckRetireFrames(m))
 	require.Equal(t, protocol.ParseConnectionID([]byte{1, 1, 1, 1}), m.Get())
-	frameQueue = nil
 	// connection ID 1 is retired once the peer provides a new connection ID,
 	// even if that frame was sent before Retire Prior To was increased
 	require.NoError(t, m.Add(&wire.NewConnectionIDFrame{SequenceNumber: 4, ConnectionID: protocol.ParseConnectionID([]byte{4, 4, 4, 4})}))
-	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 1}}, frameQueue)
+	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 1}}, sendAndAckRetireFrames(m))
 	require.Equal(t, protocol.ParseConnectionID([]byte{4, 4, 4, 4}), m.Get())
 }
 
 func TestConnIDManagerRetransmittedConnIDs(t *testing.T) {
-	var frameQueue []wire.Frame
 	m := newConnIDManager(
 		protocol.ParseConnectionID([]byte{0, 0, 0, 0}),
 		func(protocol.StatelessResetToken) {},
 		func(protocol.StatelessResetToken) {},
-		func(f wire.Frame) { frameQueue = append(frameQueue, f) },
 	)
 	f1 := &wire.NewConnectionIDFrame{SequenceNumber: 1, ConnectionID: protocol.ParseConnectionID([]byte{1, 1, 1, 1})}
 	f2 := &wire.NewConnectionIDFrame{SequenceNumber: 2, ConnectionID: protocol.ParseConnectionID([]byte{2, 2, 2, 2})}
@@ -391,51 +373,45 @@ func TestConnIDManagerRetransmittedConnIDs(t *testing.T) {
 	require.Equal(t, protocol.ParseConnectionID([]byte{2, 2, 2, 2}), m.Get())
 	_, ok = m.GetConnIDForPath(2)
 	require.True(t, ok)
-	frameQueue = nil
+	sendAndAckRetireFrames(m)
 
 	// The active connection ID isn't retired, and the paths' connection IDs aren't queued again.
 	for _, f := range []*wire.NewConnectionIDFrame{f1, f2, f3} {
 		require.NoError(t, m.Add(f))
 	}
-	require.Empty(t, frameQueue)
+	require.Empty(t, sendAndAckRetireFrames(m))
 	require.Equal(t, protocol.ParseConnectionID([]byte{2, 2, 2, 2}), m.Get())
 	_, ok = m.GetConnIDForPath(3)
 	require.False(t, ok)
 
 	// the peer might have increased Retire Prior To since sending the original frame
 	require.NoError(t, m.Add(&wire.NewConnectionIDFrame{SequenceNumber: 2, RetirePriorTo: 2, ConnectionID: f2.ConnectionID}))
-	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 1}}, frameQueue)
-	frameQueue = nil
+	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 1}}, sendAndAckRetireFrames(m))
 	// the active connection ID is retired once the peer provides a new connection ID
 	require.NoError(t, m.Add(&wire.NewConnectionIDFrame{SequenceNumber: 3, RetirePriorTo: 3, ConnectionID: f3.ConnectionID}))
-	require.Empty(t, frameQueue)
+	require.Empty(t, sendAndAckRetireFrames(m))
 	require.NoError(t, m.Add(&wire.NewConnectionIDFrame{
 		SequenceNumber: 4,
 		RetirePriorTo:  3,
 		ConnectionID:   protocol.ParseConnectionID([]byte{4, 4, 4, 4}),
 	}))
-	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 2}}, frameQueue)
+	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 2}}, sendAndAckRetireFrames(m))
 	require.Equal(t, protocol.ParseConnectionID([]byte{4, 4, 4, 4}), m.Get())
-	frameQueue = nil
 
 	// once the path is closed, its connection ID is retired again instead of being queued
 	m.RetireConnIDForPath(2)
+	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 3}}, sendAndAckRetireFrames(m))
 	require.NoError(t, m.Add(f3))
-	require.Equal(t, []wire.Frame{
-		&wire.RetireConnectionIDFrame{SequenceNumber: 3},
-		&wire.RetireConnectionIDFrame{SequenceNumber: 3},
-	}, frameQueue)
+	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 3}}, sendAndAckRetireFrames(m))
 	_, ok = m.GetConnIDForPath(3)
 	require.False(t, ok)
 }
 
 func TestConnIDManagerSwitchToPath(t *testing.T) {
-	var frameQueue []wire.Frame
 	m := newConnIDManager(
 		protocol.ParseConnectionID([]byte{0, 0, 0, 0}),
 		func(protocol.StatelessResetToken) {},
 		func(protocol.StatelessResetToken) {},
-		func(f wire.Frame) { frameQueue = append(frameQueue, f) },
 	)
 	connID := func(seq uint8) protocol.ConnectionID { return protocol.ParseConnectionID([]byte{seq, seq, seq, seq}) }
 	newConnIDFrame := func(seq uint8) *wire.NewConnectionIDFrame {
@@ -450,24 +426,21 @@ func TestConnIDManagerSwitchToPath(t *testing.T) {
 	// uses a new connection ID. The previously active connection ID is retired.
 	m.SwitchToPath(1)
 	require.Equal(t, connID(2), m.Get())
-	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 0}}, frameQueue)
-	frameQueue = nil
+	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 0}}, sendAndAckRetireFrames(m))
 
 	// Switching to a probed path uses its connection ID.
 	// This moves the active connection ID backwards, from 2 to 1.
 	m.SwitchToPath(2)
 	require.Equal(t, connID(1), m.Get())
-	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 2}}, frameQueue)
-	frameQueue = nil
+	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 2}}, sendAndAckRetireFrames(m))
 	// a retransmission of connection ID 2 is retired again instead of being queued
 	require.NoError(t, m.Add(newConnIDFrame(2)))
-	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 2}}, frameQueue)
-	frameQueue = nil
+	require.Equal(t, []wire.Frame{&wire.RetireConnectionIDFrame{SequenceNumber: 2}}, sendAndAckRetireFrames(m))
 
 	// if the peer didn't provide a new connection ID, the active connection ID is kept
 	m.SwitchToPath(1)
 	require.Equal(t, connID(1), m.Get())
-	require.Empty(t, frameQueue)
+	require.Empty(t, sendAndAckRetireFrames(m))
 }
 
 func TestConnIDManagerZeroLengthConnectionID(t *testing.T) {
@@ -475,7 +448,6 @@ func TestConnIDManagerZeroLengthConnectionID(t *testing.T) {
 		protocol.ZeroLengthConnectionID,
 		func(protocol.StatelessResetToken) {},
 		func(protocol.StatelessResetToken) {},
-		func(f wire.Frame) {},
 	)
 	require.Equal(t, protocol.ZeroLengthConnectionID, m.Get())
 	for range 5 * protocol.PacketsPerConnectionID {
@@ -507,7 +479,6 @@ func TestConnIDManagerClose(t *testing.T) {
 		protocol.ParseConnectionID([]byte{1, 2, 3, 4}),
 		func(token protocol.StatelessResetToken) { addedTokens = append(addedTokens, token) },
 		func(token protocol.StatelessResetToken) { removedTokens = append(removedTokens, token) },
-		func(f wire.Frame) {},
 	)
 	m.SetStatelessResetToken(protocol.StatelessResetToken{16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1})
 	require.Equal(t, []protocol.StatelessResetToken{{16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1}}, addedTokens)
@@ -517,6 +488,63 @@ func TestConnIDManagerClose(t *testing.T) {
 
 	require.Panics(t, func() { m.Get() })
 	require.Panics(t, func() { m.SetStatelessResetToken(protocol.StatelessResetToken{}) })
+}
+
+// sendAndAckRetireFrames takes all queued RETIRE_CONNECTION_ID frames, and acknowledges them.
+func sendAndAckRetireFrames(m *connIDManager) []wire.Frame {
+	var frames []wire.Frame
+	for {
+		f, ok := m.GetRetireConnectionIDFrame()
+		if !ok {
+			return frames
+		}
+		f.Handler.OnAcked(f.Frame)
+		frames = append(frames, f.Frame)
+	}
+}
+
+func TestConnIDManagerRetireConnectionIDFrames(t *testing.T) {
+	// RFC 9000, Section 5.1.2 recommends allowing at least twice the active_connection_id_limit.
+	require.GreaterOrEqual(t, maxRetiredConnIDs, 2*protocol.MaxActiveConnectionIDs)
+
+	m := newConnIDManager(
+		protocol.ParseConnectionID([]byte{1, 2, 3, 4}),
+		func(protocol.StatelessResetToken) {},
+		func(protocol.StatelessResetToken) {},
+	)
+	// every NEW_CONNECTION_ID frame retires the previous connection ID
+	add := func(seq uint64) error {
+		return m.Add(&wire.NewConnectionIDFrame{
+			SequenceNumber: seq,
+			RetirePriorTo:  seq,
+			ConnectionID:   protocol.ParseConnectionID([]byte{1, 2, 3, byte(seq)}),
+		})
+	}
+	require.NoError(t, add(1))
+	require.NoError(t, add(2))
+	// a retransmitted connection ID is only retired again once the RETIRE_CONNECTION_ID frame was acknowledged
+	require.NoError(t, add(1)) // queued
+	f0, _ := m.GetRetireConnectionIDFrame()
+	f1, _ := m.GetRetireConnectionIDFrame()
+	require.NoError(t, add(1)) // in flight
+	require.False(t, m.HasRetireConnectionIDFrame())
+	require.Equal(t, &wire.RetireConnectionIDFrame{SequenceNumber: 0}, f0.Frame)
+	require.Equal(t, &wire.RetireConnectionIDFrame{SequenceNumber: 1}, f1.Frame)
+
+	// a lost frame is sent again, an acknowledged one is removed
+	f0.Handler.OnLost(f0.Frame)
+	f1.Handler.OnAcked(f1.Frame)
+	f, _ := m.GetRetireConnectionIDFrame()
+	require.Equal(t, f0.Frame, f.Frame)
+
+	// retire connection IDs up to the limit, sending half of the frames, without acknowledging any
+	for seq := uint64(3); seq < maxRetiredConnIDs+2; seq++ {
+		require.NoError(t, add(seq))
+		if seq%2 == 0 {
+			m.GetRetireConnectionIDFrame()
+		}
+	}
+	require.ErrorIs(t, add(maxRetiredConnIDs+2), &qerr.TransportError{ErrorCode: qerr.ConnectionIDLimitError})
 }
 
 func BenchmarkConnIDManagerReordered(b *testing.B) {
@@ -532,7 +560,6 @@ func benchmarkConnIDManager(b *testing.B, reordered bool) {
 		protocol.ParseConnectionID([]byte{1, 2, 3, 4}),
 		func(protocol.StatelessResetToken) {},
 		func(protocol.StatelessResetToken) {},
-		func(f wire.Frame) {},
 	)
 	connIDs := make([]protocol.ConnectionID, 0, protocol.MaxActiveConnectionIDs)
 	statelessResetTokens := make([]protocol.StatelessResetToken, 0, protocol.MaxActiveConnectionIDs)
@@ -564,6 +591,13 @@ func benchmarkConnIDManager(b *testing.B, reordered bool) {
 		})
 		if i > protocol.MaxActiveConnectionIDs-2 {
 			m.updateConnectionID()
+		}
+		for {
+			f, ok := m.GetRetireConnectionIDFrame()
+			if !ok {
+				break
+			}
+			f.Handler.OnAcked(f.Frame)
 		}
 	}
 }

@@ -44,7 +44,7 @@ func connectionOptCryptoSetup(cs *mocks.MockCryptoSetup) testConnectionOpt {
 func connectionOptConnFlowController(cfc *connectionFlowController) testConnectionOpt {
 	return func(conn *Conn) {
 		conn.connFlowController = cfc
-		conn.framer = newFramer(cfc)
+		conn.framer = newFramer(cfc, conn.connIDManager)
 	}
 }
 
@@ -266,6 +266,20 @@ func TestConnectionHandleConnectionFlowControlFrames(t *testing.T) {
 	// DATA_BLOCKED frame
 	_, err = tc.conn.handleFrame(&wire.DataBlockedFrame{MaximumData: 1337}, protocol.Encryption1RTT, connID, now)
 	require.NoError(t, err)
+}
+
+func TestConnectionRetireConnectionID(t *testing.T) {
+	tc := newClientTestConnection(t, nil, nil, false)
+	tc.connRunner.EXPECT().AddResetToken(gomock.Any(), gomock.Any())
+	_, err := tc.conn.handleFrame(&wire.NewConnectionIDFrame{
+		SequenceNumber: 1,
+		RetirePriorTo:  1,
+		ConnectionID:   protocol.ParseConnectionID([]byte{1, 2, 3, 4}),
+	}, protocol.Encryption1RTT, tc.destConnID, monotime.Now())
+	require.NoError(t, err)
+	frames, _ := tc.conn.framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.Len(t, frames, 1)
+	require.Equal(t, &wire.RetireConnectionIDFrame{SequenceNumber: 0}, frames[0].Frame)
 }
 
 func TestConnectionServerInvalidFrames(t *testing.T) {
