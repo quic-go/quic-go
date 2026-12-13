@@ -52,6 +52,20 @@ func TestClear(t *testing.T) {
 	require.Equal(t, 3, r.PopFront())
 }
 
+func TestDeleteFunc(t *testing.T) {
+	var r RingBuffer[int]
+	r.Init(4)
+	r.PushBack(0)
+	r.PopFront()
+	for i := range 4 {
+		r.PushBack(i + 1) // wraps around
+	}
+	r.DeleteFunc(func(i int) bool { return i%2 == 0 })
+	require.Equal(t, 2, r.Len())
+	require.Equal(t, 1, r.PopFront())
+	require.Equal(t, 3, r.PopFront())
+}
+
 func BenchmarkRingBuffer(b *testing.B) {
 	r := RingBuffer[int]{}
 

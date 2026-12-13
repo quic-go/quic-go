@@ -35,3 +35,16 @@ func TestHeap(t *testing.T) {
 	h.Clear()
 	require.True(t, h.Empty())
 }
+
+func TestHeapDeleteFunc(t *testing.T) {
+	var h Heap[int, struct{}]
+	for _, k := range []int{6, 0, 4, 3, 7, 1, 8, 2, 5} {
+		h.Push(k, struct{}{})
+	}
+	h.DeleteFunc(func(k int, _ struct{}) bool { return k%3 == 0 })
+	for _, expected := range []int{1, 2, 4, 5, 7, 8} {
+		key, _ := h.Pop()
+		require.Equal(t, expected, key)
+	}
+	require.True(t, h.Empty())
+}

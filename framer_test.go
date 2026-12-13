@@ -687,6 +687,50 @@ func TestFramerUpdatesStreamRetransmissionPriority(t *testing.T) {
 	require.Equal(t, updatedStreamID, frames[1].Frame.StreamID)
 }
 
+func TestFramerCompactsStaleQueueEntries(t *testing.T) {
+	const id = protocol.StreamID(4)
+	framer := newTestFramer()
+	str := NewMockStreamFrameGetter(gomock.NewController(t))
+	var generation uint32
+	var calls int
+	str.EXPECT().priority().DoAndReturn(func() (int8, bool, uint32) {
+		calls++
+		return defaultUrgency, generation%2 == 0, generation
+	}).AnyTimes()
+	str.EXPECT().popStreamFrame(gomock.Any(), protocol.Version1).Return(
+		ackhandler.StreamFrame{Frame: &wire.StreamFrame{StreamID: id}}, ackhandler.Frame{}, sendStateReady,
+	).AnyTimes()
+	// AppendStreamFrames loops once per queued entry, checking stream 4's priority each time
+	countChecks := func() int {
+		calls = 0
+		_, frames, _ := framer.AppendStreamFrames(nil, nil, protocol.MaxByteCount, protocol.Version1)
+		require.NotEmpty(t, frames)
+		return calls
+	}
+	framer.AddActiveStream(id, str)
+
+	// leave stale entries in both queues, ending with a non-incremental entry
+	for range 1001 {
+		generation++
+		framer.UpdateStreamPriority(id)
+	}
+	require.Less(t, countChecks(), 10)
+
+	// re-adding a stream with a new priority leaves its old entry behind
+	for range 1000 {
+		generation++
+		framer.AddActiveStream(id, str)
+	}
+	require.Less(t, countChecks(), 10)
+
+	// completed streams leave their entries behind
+	for i := protocol.StreamID(8); i < 800; i += 4 {
+		framer.AddActiveStream(i, str)
+		framer.RemoveActiveStream(i)
+	}
+	require.Less(t, countChecks(), 10)
+}
+
 func TestFramerRemoveActiveStream(t *testing.T) {
 	t.Run("incremental", func(t *testing.T) {
 		testFramerRemoveActiveStream(t, true)

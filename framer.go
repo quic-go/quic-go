@@ -471,13 +471,32 @@ func (f *framer) AddActiveStream(id protocol.StreamID, str streamFrameGetter) {
 	f.queueStream(id, str, urgency, incremental, generation)
 }
 
+// queueStream queues the stream.
+// If the queue holds more than twice as many entries as there are active streams,
+// it first removes the entries left behind by priority changes and removed streams.
+// Otherwise, they'd only be discarded when popped, which doesn't happen while higher-urgency streams fill every packet.
 func (f *framer) queueStream(id protocol.StreamID, str streamFrameGetter, urgency int8, incremental bool, generation uint32) {
+	// at most one entry per active stream has its current generation
+	maxLen := 2 * len(f.activeStreams)
 	if incremental {
-		f.incrementalStreams[urgency].PushBack(streamQueueEntry{id: id, generation: generation})
+		queue := &f.incrementalStreams[urgency]
+		if queue.Len() > maxLen {
+			queue.DeleteFunc(func(e streamQueueEntry) bool { return f.isStale(e.id, e.generation) })
+		}
+		queue.PushBack(streamQueueEntry{id: id, generation: generation})
 	} else {
-		f.nonIncrementalStreams[urgency].Push(id, generation)
+		queue := &f.nonIncrementalStreams[urgency]
+		if queue.Len() > maxLen {
+			queue.DeleteFunc(f.isStale)
+		}
+		queue.Push(id, generation)
 	}
 	f.activeStreams[id] = queuedStream{streamFrameGetter: str, generation: generation}
+}
+
+func (f *framer) isStale(id protocol.StreamID, generation uint32) bool {
+	str, ok := f.activeStreams[id]
+	return !ok || str.generation != generation
 }
 
 func (f *framer) AddStreamWithRetransmission(id protocol.StreamID, str streamFrameGetter) {
@@ -508,7 +527,8 @@ func (f *framer) RemoveActiveStream(id protocol.StreamID) {
 
 	// We don't delete the stream from the ring buffers and heaps,
 	// since we'd have to find it there first.
-	// Instead, we check if the stream is still in active when appending STREAM frames.
+	// Instead, we check if the stream is still active when appending STREAM frames,
+	// or when its queue is compacted.
 	delete(f.activeStreams, id)
 	delete(f.retransmissionStreams, id)
 	delete(f.connBlockedStreams, id)
@@ -546,14 +566,9 @@ func (f *framer) UpdateStreamPriority(id protocol.StreamID) {
 	urgency, incremental, generation := str.priority()
 	if str.generation != generation {
 		// Leave the old queue entry in place. It will be discarded when it reaches
-		// the front of that queue and no longer matches the stream's generation.
-		if incremental {
-			f.incrementalStreams[urgency].PushBack(streamQueueEntry{id: id, generation: generation})
-		} else {
-			f.nonIncrementalStreams[urgency].Push(id, generation)
-		}
-		str.generation = generation
-		f.activeStreams[id] = str
+		// the front of that queue and no longer matches the stream's generation,
+		// or when that queue is compacted.
+		f.queueStream(id, str.streamFrameGetter, urgency, incremental, generation)
 	}
 }
 
