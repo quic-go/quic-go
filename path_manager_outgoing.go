@@ -36,6 +36,11 @@ type Path struct {
 	closeCancel context.CancelFunc
 }
 
+// Probe validates the path, checking that the peer is reachable on it.
+// It blocks until the path is validated, the context is canceled, or the path is closed.
+// Once it returns nil, the connection can switch to the path using [Path.Switch].
+// Probing a path again resets its validation: switching to it fails until the new probe succeeds.
+// It must not be called concurrently.
 func (p *Path) Probe(ctx context.Context) error {
 	path := p.pathManager.addPath(p, p.enablePath)
 
