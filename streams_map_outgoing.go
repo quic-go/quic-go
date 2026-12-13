@@ -29,6 +29,8 @@ type outgoingStreamsMap[T outgoingStream] struct {
 	maxStream   protocol.StreamID // the maximum stream ID we're allowed to open
 	blockedSent bool              // was a STREAMS_BLOCKED sent for the current maxStream
 
+	resetStreamAt bool // the peer supports RESET_STREAM_AT
+
 	newStream            func(protocol.StreamID) T
 	queueStreamIDBlocked func(*wire.StreamsBlockedFrame)
 
@@ -135,6 +137,9 @@ func (m *outgoingStreamsMap[T]) OpenStreamSync(ctx context.Context) (T, error) {
 
 func (m *outgoingStreamsMap[T]) openStream() T {
 	s := m.newStream(m.nextStream)
+	if m.resetStreamAt {
+		s.enableResetStreamAt()
+	}
 	m.streams[m.nextStream] = s
 	m.nextStream += 4
 	return s
@@ -214,6 +219,7 @@ func (m *outgoingStreamsMap[T]) UpdateSendWindow(limit protocol.ByteCount) {
 
 func (m *outgoingStreamsMap[T]) EnableResetStreamAt() {
 	m.mutex.Lock()
+	m.resetStreamAt = true
 	for _, str := range m.streams {
 		str.enableResetStreamAt()
 	}
