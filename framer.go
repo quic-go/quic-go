@@ -471,11 +471,12 @@ func (f *framer) AddActiveStream(id protocol.StreamID, str streamFrameGetter) {
 	f.queueStream(id, str, urgency, incremental, generation)
 }
 
-// queueStream queues the stream. If the queue holds more than twice as many entries as there are active streams,
-// its stale entries are removed first: they are never popped at an urgency level that higher urgencies keep
-// from being served, so a peer could otherwise add them without bound by changing priorities or canceling streams.
+// queueStream queues the stream.
+// If the queue holds more than twice as many entries as there are active streams,
+// it first removes the entries left behind by priority changes and removed streams.
+// Otherwise, they'd only be discarded when popped, which doesn't happen while higher-urgency streams fill every packet.
 func (f *framer) queueStream(id protocol.StreamID, str streamFrameGetter, urgency int8, incremental bool, generation uint32) {
-	// at most one entry per active stream is not stale
+	// at most one entry per active stream has its current generation
 	maxLen := 2 * len(f.activeStreams)
 	if incremental {
 		queue := &f.incrementalStreams[urgency]
