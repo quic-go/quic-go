@@ -450,10 +450,12 @@ func (f *framer) RemoveActiveStream(id protocol.StreamID) {
 
 	// We don't delete the stream from the ring buffers and heaps,
 	// since we'd have to find it there first.
-	// Instead, we check if the stream is still in active when appending STREAM frames.
+	// Instead, we check if the stream is still active when appending STREAM frames,
+	// or when the queues are compacted.
 	delete(f.activeStreams, id)
 	delete(f.retransmissionStreams, id)
 	delete(f.connBlockedStreams, id)
+	f.maybeCompactQueues()
 }
 
 // UpdateSendWindow is called when the peer increases the connection-level flow control limit.
@@ -483,7 +485,8 @@ func (f *framer) UpdateStreamPriority(id protocol.StreamID) {
 	urgency, incremental, generation := str.priority()
 	if str.generation != generation {
 		// Leave the old queue entry in place. It will be discarded when it reaches
-		// the front of that queue and no longer matches the stream's generation.
+		// the front of that queue and no longer matches the stream's generation,
+		// or when the queues are compacted.
 		if incremental {
 			f.incrementalStreams[urgency].PushBack(streamQueueEntry{id: id, generation: generation})
 		} else {
@@ -491,6 +494,28 @@ func (f *framer) UpdateStreamPriority(id protocol.StreamID) {
 		}
 		str.generation = generation
 		f.activeStreams[id] = str
+		f.maybeCompactQueues()
+	}
+}
+
+// maybeCompactQueues removes stale entries once they outnumber the active streams.
+// Stale entries are never popped at an urgency level that higher urgencies keep from being served,
+// so a peer could otherwise add them without bound by changing priorities or canceling streams.
+func (f *framer) maybeCompactQueues() {
+	var n int
+	for urgency := range f.incrementalStreams {
+		n += f.incrementalStreams[urgency].Len() + f.nonIncrementalStreams[urgency].Len()
+	}
+	if n <= 2*len(f.activeStreams)+16 {
+		return
+	}
+	isStale := func(id protocol.StreamID, generation uint32) bool {
+		str, ok := f.activeStreams[id]
+		return !ok || str.generation != generation
+	}
+	for urgency := range f.incrementalStreams {
+		f.incrementalStreams[urgency].DeleteFunc(func(e streamQueueEntry) bool { return isStale(e.id, e.generation) })
+		f.nonIncrementalStreams[urgency].DeleteFunc(isStale)
 	}
 }
 

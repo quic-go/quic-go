@@ -70,6 +70,15 @@ func (r *RingBuffer[T]) PeekFront() T {
 	return r.ring[:cap(r.ring)][r.headPos]
 }
 
+// DeleteFunc removes all elements for which del returns true, keeping the order of the others.
+func (r *RingBuffer[T]) DeleteFunc(del func(T) bool) {
+	for range r.Len() {
+		if t := r.PopFront(); !del(t) {
+			r.PushBack(t)
+		}
+	}
+}
+
 // grow doubles the storage and copies the queued elements into FIFO order.
 func (r *RingBuffer[T]) grow() {
 	oldRing := r.ring
