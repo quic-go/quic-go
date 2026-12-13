@@ -271,11 +271,22 @@ func testFramerDataBlocked(t *testing.T, fits bool) {
 	} else {
 		require.Equal(t, streamFrames[0].Frame.Length(protocol.Version1), l)
 		require.Empty(t, frames)
-		frames, l2 := framer.AppendControlFrames(nil, maxSize, monotime.Now(), protocol.Version1)
+		var l2 protocol.ByteCount
+		frames, l2 = framer.AppendControlFrames(nil, maxSize, monotime.Now(), protocol.Version1)
 		require.Greater(t, l+l2, maxSize)
 		require.Len(t, frames, 1)
 		require.Equal(t, &wire.DataBlockedFrame{MaximumData: offset}, frames[0].Frame)
 	}
+
+	// a lost frame is sent again while the connection is blocked on the same limit
+	frames[0].Handler.OnLost(frames[0].Frame)
+	retransmitted, _ := framer.AppendControlFrames(nil, maxSize, monotime.Now(), protocol.Version1)
+	require.Equal(t, frames, retransmitted)
+	// once the peer increases the limit, neither a queued nor a lost frame is sent again
+	frames[0].Handler.OnLost(frames[0].Frame)
+	framer.UpdateSendWindow(offset + 1)
+	frames[0].Handler.OnLost(frames[0].Frame)
+	require.False(t, framer.HasData())
 }
 
 func TestFramerConnectionBlocked(t *testing.T) {
@@ -295,7 +306,9 @@ func TestFramerConnectionBlocked(t *testing.T) {
 	frames, _, _ := framer.AppendStreamFrames(nil, nil, 1000, protocol.Version1)
 	require.Empty(t, frames)
 	framer.AddActiveStream(4, str)
-	require.Equal(t, []ackhandler.Frame{{Frame: &wire.DataBlockedFrame{MaximumData: 0}}}, block())
+	frames = block()
+	require.Len(t, frames, 1)
+	require.Equal(t, &wire.DataBlockedFrame{MaximumData: 0}, frames[0].Frame)
 	// the stream might now have data that doesn't need flow control credit, e.g. a FIN
 	framer.AddActiveStream(4, str)
 	require.Empty(t, block())
@@ -315,7 +328,9 @@ func TestFramerStreamAndConnectionBlocked(t *testing.T) {
 	str.EXPECT().popStreamFrame(gomock.Any(), gomock.Any()).Return(ackhandler.StreamFrame{}, blocked, sendStateIdle)
 	framer.AddActiveStream(4, str)
 	frames, _, _ := framer.AppendStreamFrames(nil, nil, 1000, protocol.Version1)
-	require.Equal(t, []ackhandler.Frame{{Frame: blocked}, {Frame: &wire.DataBlockedFrame{MaximumData: 0}}}, frames)
+	require.Len(t, frames, 2)
+	require.Equal(t, blocked, frames[0].Frame)
+	require.Equal(t, &wire.DataBlockedFrame{MaximumData: 0}, frames[1].Frame)
 }
 
 func TestFramerDetectsFrameDoS(t *testing.T) {
@@ -837,7 +852,6 @@ func TestFramer0RTTRejection(t *testing.T) {
 
 	framer := newFramer(newConnectionFlowController(0, 0, nil, nil, nil))
 	framer.QueueControlFrame(ncid)
-	framer.QueueControlFrame(&wire.DataBlockedFrame{MaximumData: 1337})
 	framer.QueueControlFrame(&wire.StreamDataBlockedFrame{StreamID: 42, MaximumStreamData: 1337})
 	framer.QueueControlFrame(ping)
 	framer.QueueControlFrame(&wire.StreamsBlockedFrame{StreamLimit: 13})
