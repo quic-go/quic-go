@@ -204,7 +204,7 @@ type Server struct {
 	closeCancel      context.CancelFunc // cancels the closeCtx
 	graceCtx         context.Context    // canceled when the server is closed or gracefully closed
 	graceCancel      context.CancelFunc // cancels the graceCtx
-	connCount        atomic.Int64
+	connCount        int
 	connHandlingDone chan struct{}
 
 	altSvcHeader atomic.Pointer[string]
@@ -270,7 +270,11 @@ func (s *Server) init() {
 }
 
 func (s *Server) decreaseConnCount() {
-	if s.connCount.Add(-1) == 0 && s.graceCtx.Err() != nil {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+
+	s.connCount--
+	if s.connCount == 0 && s.closed {
 		close(s.connHandlingDone)
 	}
 }
@@ -284,9 +288,8 @@ func (s *Server) ServeQUICConn(conn *quic.Conn) error {
 	}
 
 	s.init()
+	s.connCount++
 	s.mutex.Unlock()
-
-	s.connCount.Add(1)
 	defer s.decreaseConnCount()
 
 	return s.handleConn(conn)
@@ -319,7 +322,13 @@ func (s *Server) serveListener(ln QUICListener) error {
 		if err != nil {
 			return err
 		}
-		s.connCount.Add(1)
+		s.mutex.Lock()
+		if s.closed {
+			s.mutex.Unlock()
+			return http.ErrServerClosed
+		}
+		s.connCount++
+		s.mutex.Unlock()
 		go func() {
 			defer s.decreaseConnCount()
 			if err := s.handleConn(conn); err != nil {
@@ -638,9 +647,10 @@ func (s *Server) Close() error {
 			}
 		}
 	}
+	connCount := s.connCount
 	// Don't hold the mutex while waiting: handlers might call SetQUICHeaders.
 	s.mutex.Unlock()
-	if s.connCount.Load() == 0 {
+	if connCount == 0 {
 		return err
 	}
 	// wait for all connections to be closed
@@ -671,12 +681,13 @@ func (s *Server) Shutdown(ctx context.Context) error {
 			}
 		}
 	}
+	connCount := s.connCount
 	s.mutex.Unlock()
 	if len(closeErrs) > 0 {
 		return errors.Join(closeErrs...)
 	}
 
-	if s.connCount.Load() == 0 {
+	if connCount == 0 {
 		return s.Close()
 	}
 	select {
