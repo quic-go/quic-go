@@ -999,7 +999,7 @@ func (c *Conn) handleHandshakeComplete(now monotime.Time) error {
 	if err != nil {
 		return err
 	}
-	c.queueControlFrame(&wire.NewTokenFrame{Token: token})
+	c.framer.QueueNewToken(token)
 	c.queueControlFrame(&wire.HandshakeDoneFrame{})
 	return nil
 }
@@ -1336,7 +1336,7 @@ func (c *Conn) handleShortHeaderPacket(
 	if err != nil {
 		return true, err
 	}
-	c.queueControlFrame(&wire.NewTokenFrame{Token: token})
+	c.framer.QueueNewToken(token)
 	initialPacketSize := protocol.ByteCount(cmp.Or(c.config.InitialPacketSize, protocol.MinInitialPacketSize))
 	c.sentPacketHandler.MigratedPath(p.rcvTime, initialPacketSize, c.conn.capabilities().ECN)
 	c.maxPayloadSizeEstimate.Store(uint32(estimateMaxPayloadSize(initialPacketSize)))

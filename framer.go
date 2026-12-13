@@ -84,17 +84,20 @@ type framer struct {
 	pathResponses      []*wire.PathResponseFrame
 	connFlowController *connectionFlowController
 
-	maxStreamsUni        protocol.StreamNum // the latest MAX_STREAMS limit
-	maxStreamsBidi       protocol.StreamNum // the latest MAX_STREAMS limit
-	maxStreamsUniQueued  bool               // a MAX_STREAMS frame needs to be sent
-	maxStreamsBidiQueued bool               // a MAX_STREAMS frame needs to be sent
-	maxDataQueued        bool               // a MAX_DATA frame needs to be sent
-	dataBlockedQueued    bool               // a DATA_BLOCKED frame needs to be sent
+	maxStreamsUni      protocol.StreamNum  // the latest MAX_STREAMS limit
+	maxStreamsBidi     protocol.StreamNum  // the latest MAX_STREAMS limit
+	streamsBlockedUni  protocol.StreamNum  // the stream limit of the latest STREAMS_BLOCKED update
+	streamsBlockedBidi protocol.StreamNum  // the stream limit of the latest STREAMS_BLOCKED update
+	newToken           *wire.NewTokenFrame // the latest NEW_TOKEN frame
 
-	streamsBlockedUni        protocol.StreamNum // the stream limit of the latest STREAMS_BLOCKED update
-	streamsBlockedBidi       protocol.StreamNum // the stream limit of the latest STREAMS_BLOCKED update
-	streamsBlockedUniQueued  bool               // a STREAMS_BLOCKED frame needs to be sent
-	streamsBlockedBidiQueued bool               // a STREAMS_BLOCKED frame needs to be sent
+	// The flags are grouped at the end, so they don't add padding.
+	maxStreamsUniQueued      bool // a MAX_STREAMS frame needs to be sent
+	maxStreamsBidiQueued     bool // a MAX_STREAMS frame needs to be sent
+	maxDataQueued            bool // a MAX_DATA frame needs to be sent
+	dataBlockedQueued        bool // a DATA_BLOCKED frame needs to be sent
+	streamsBlockedUniQueued  bool // a STREAMS_BLOCKED frame needs to be sent
+	streamsBlockedBidiQueued bool // a STREAMS_BLOCKED frame needs to be sent
+	newTokenQueued           bool // a NEW_TOKEN frame needs to be sent
 
 	queuedTooManyControlFrames bool
 }
@@ -113,7 +116,7 @@ func (f *framer) HasData() bool {
 	f.controlFrameMutex.Lock()
 	hasControlFrames := len(f.streamsWithControlFrames) > 0 || len(f.controlFrames) > 0 || len(f.pathResponses) > 0 ||
 		f.maxStreamsUniQueued || f.maxStreamsBidiQueued || f.maxDataQueued || f.dataBlockedQueued ||
-		f.streamsBlockedUniQueued || f.streamsBlockedBidiQueued
+		f.streamsBlockedUniQueued || f.streamsBlockedBidiQueued || f.newTokenQueued
 	f.controlFrameMutex.Unlock()
 
 	if hasControlFrames {
@@ -191,6 +194,15 @@ func (f *framer) QueueMaxData() {
 	defer f.controlFrameMutex.Unlock()
 
 	f.maxDataQueued = true
+}
+
+// QueueNewToken queues a NEW_TOKEN frame, replacing a queued token.
+func (f *framer) QueueNewToken(token []byte) {
+	f.controlFrameMutex.Lock()
+	defer f.controlFrameMutex.Unlock()
+
+	f.newToken = &wire.NewTokenFrame{Token: token}
+	f.newTokenQueued = true
 }
 
 // AppendStreamFrames appends STREAM frames, retransmitting lost STREAM data before sending new STREAM data.
@@ -379,6 +391,13 @@ func (f *framer) AppendControlFrames(
 			frames = append(frames, ackhandler.Frame{Frame: frame, Handler: (*framerStreamsBlockedHandler)(f)})
 			length += frameLen
 			f.streamsBlockedBidiQueued = false
+		}
+	}
+	if f.newTokenQueued {
+		if frameLen := f.newToken.Length(v); length+frameLen <= maxLen {
+			frames = append(frames, ackhandler.Frame{Frame: f.newToken, Handler: (*framerNewTokenHandler)(f)})
+			length += frameLen
+			f.newTokenQueued = false
 		}
 	}
 
@@ -737,5 +756,21 @@ func (f *framerStreamsBlockedHandler) OnLost(frame wire.Frame) {
 		if sbf.StreamLimit == f.streamsBlockedBidi {
 			f.streamsBlockedBidiQueued = true
 		}
+	}
+}
+
+type framerNewTokenHandler framer
+
+var _ ackhandler.FrameHandler = &framerNewTokenHandler{}
+
+func (f *framerNewTokenHandler) OnAcked(wire.Frame) {}
+
+// OnLost queues the frame again, unless it was superseded by a token for a new client address.
+func (f *framerNewTokenHandler) OnLost(frame wire.Frame) {
+	f.controlFrameMutex.Lock()
+	defer f.controlFrameMutex.Unlock()
+
+	if frame == f.newToken {
+		f.newTokenQueued = true
 	}
 }

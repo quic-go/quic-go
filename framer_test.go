@@ -111,6 +111,27 @@ func TestFramerMaxData(t *testing.T) {
 	require.Equal(t, frames, retransmitted)
 }
 
+func TestFramerNewToken(t *testing.T) {
+	framer := newTestFramer()
+	framer.QueueNewToken([]byte("foo"))
+	framer.QueueNewToken([]byte("bar"))
+	require.True(t, framer.HasData())
+	frames, _ := framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.Len(t, frames, 1)
+	require.Equal(t, &wire.NewTokenFrame{Token: []byte("bar")}, frames[0].Frame)
+
+	// a lost frame is sent again if it carries the latest token
+	frames[0].Handler.OnLost(frames[0].Frame)
+	retransmitted, _ := framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.Equal(t, frames, retransmitted)
+
+	// a lost frame superseded by a newer token is not
+	framer.QueueNewToken([]byte("baz"))
+	framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	frames[0].Handler.OnLost(frames[0].Frame)
+	require.False(t, framer.HasData())
+}
+
 func TestFramerControlFrameSizing(t *testing.T) {
 	const maxSize = protocol.ByteCount(1000)
 	bf := &wire.DataBlockedFrame{MaximumData: 0x1337}
