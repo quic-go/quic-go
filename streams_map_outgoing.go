@@ -8,7 +8,6 @@ import (
 
 	"github.com/quic-go/quic-go/internal/protocol"
 	"github.com/quic-go/quic-go/internal/qerr"
-	"github.com/quic-go/quic-go/internal/wire"
 )
 
 type outgoingStream interface {
@@ -29,7 +28,7 @@ type outgoingStreamsMap[T outgoingStream] struct {
 	blockedSent bool              // was a STREAMS_BLOCKED sent for the current maxStream
 
 	newStream            func(protocol.StreamID) T
-	queueStreamIDBlocked func(*wire.StreamsBlockedFrame)
+	updateStreamsBlocked func(_ protocol.StreamType, limit protocol.StreamNum, blocked bool)
 
 	closeErr error
 }
@@ -37,7 +36,7 @@ type outgoingStreamsMap[T outgoingStream] struct {
 func newOutgoingStreamsMap[T outgoingStream](
 	streamType protocol.StreamType,
 	newStream func(protocol.StreamID) T,
-	queueControlFrame func(wire.Frame),
+	updateStreamsBlocked func(_ protocol.StreamType, limit protocol.StreamNum, blocked bool),
 	pers protocol.Perspective,
 ) *outgoingStreamsMap[T] {
 	var nextStream protocol.StreamID
@@ -57,7 +56,7 @@ func newOutgoingStreamsMap[T outgoingStream](
 		maxStream:            protocol.InvalidStreamNum,
 		nextStream:           nextStream,
 		newStream:            newStream,
-		queueStreamIDBlocked: func(f *wire.StreamsBlockedFrame) { queueControlFrame(f) },
+		updateStreamsBlocked: updateStreamsBlocked,
 	}
 }
 
@@ -150,10 +149,7 @@ func (m *outgoingStreamsMap[T]) maybeSendBlockedFrame() {
 	if m.maxStream != protocol.InvalidStreamID {
 		streamLimit = m.maxStream.StreamNum()
 	}
-	m.queueStreamIDBlocked(&wire.StreamsBlockedFrame{
-		Type:        m.streamType,
-		StreamLimit: streamLimit,
-	})
+	m.updateStreamsBlocked(m.streamType, streamLimit, true)
 	m.blockedSent = true
 }
 
@@ -193,10 +189,12 @@ func (m *outgoingStreamsMap[T]) SetMaxStream(id protocol.StreamID) {
 		return
 	}
 	m.maxStream = id
-	m.blockedSent = false
-	if m.maxStream < m.nextStream-4+4*protocol.StreamID(len(m.openQueue)) {
-		m.maybeSendBlockedFrame()
+	blocked := m.maxStream < m.nextStream-4+4*protocol.StreamID(len(m.openQueue))
+	// STREAMS_BLOCKED frames are only sent while blocked on the current limit, see RFC 9000 Section 13.3.
+	if blocked || m.blockedSent {
+		m.updateStreamsBlocked(m.streamType, m.maxStream.StreamNum(), blocked)
 	}
+	m.blockedSent = blocked
 	m.maybeUnblockOpenSync()
 }
 
