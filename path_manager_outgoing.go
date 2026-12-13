@@ -36,6 +36,7 @@ type Path struct {
 	closeCancel context.CancelFunc
 }
 
+// Probe must not be called concurrently.
 func (p *Path) Probe(ctx context.Context) error {
 	path := p.pathManager.addPath(p, p.enablePath)
 
