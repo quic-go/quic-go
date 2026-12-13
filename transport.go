@@ -751,10 +751,12 @@ func (t *Transport) ReadNonQUICPacket(ctx context.Context, b []byte) (int, net.A
 	if err := t.init(false); err != nil {
 		return 0, nil, err
 	}
-	if !t.readingNonQUICPackets.Load() {
+	t.mutex.Lock()
+	if t.nonQUICPackets == nil {
 		t.nonQUICPackets = make(chan receivedPacket, maxQueuedNonQUICPackets)
 		t.readingNonQUICPackets.Store(true)
 	}
+	t.mutex.Unlock()
 	select {
 	case <-ctx.Done():
 		return 0, nil, ctx.Err()
