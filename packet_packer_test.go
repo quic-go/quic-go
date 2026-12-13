@@ -672,7 +672,7 @@ func TestPack1RTTPacketWithACK(t *testing.T) {
 	require.Equal(t, ack, p.Ack)
 }
 
-func TestPackPathChallengeAndPathResponse(t *testing.T) {
+func TestPackFramesNotRetransmitted(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	tp := newTestPacketPacker(t, mockCtrl, protocol.PerspectiveServer)
 	tp.pnManager.EXPECT().PeekPacketNumber(protocol.PacketNumberSpaceAppData).Return(protocol.PacketNumber(0x42), protocol.PacketNumberLen2)
@@ -683,30 +683,23 @@ func TestPackPathChallengeAndPathResponse(t *testing.T) {
 	frames := []ackhandler.Frame{
 		{Frame: &wire.PathChallengeFrame{}},
 		{Frame: &wire.PathResponseFrame{}},
+		{Frame: &wire.PingFrame{}},
 		{Frame: &wire.DataBlockedFrame{}},
 	}
 	expectAppendFrames(tp.framer, frames, nil)
 	buffer := udp.GetPacketBuffer()
 	p, err := tp.packer.AppendPacket(buffer, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.NoError(t, err)
-	require.Len(t, p.Frames, 3)
-	var sawPathChallenge, sawPathResponse bool
+	require.Len(t, p.Frames, 4)
 	for _, f := range p.Frames {
 		switch f.Frame.(type) {
-		case *wire.PathChallengeFrame:
-			sawPathChallenge = true
-			// this means that the frame won't be retransmitted.
-			require.Nil(t, f.Handler)
-		case *wire.PathResponseFrame:
-			sawPathResponse = true
+		case *wire.PathChallengeFrame, *wire.PathResponseFrame, *wire.PingFrame:
 			// this means that the frame won't be retransmitted.
 			require.Nil(t, f.Handler)
 		default:
 			require.NotNil(t, f.Handler)
 		}
 	}
-	require.True(t, sawPathChallenge)
-	require.True(t, sawPathResponse)
 	require.NotZero(t, buffer.Len())
 }
 
