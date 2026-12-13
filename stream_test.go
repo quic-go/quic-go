@@ -20,7 +20,7 @@ func TestStreamDeadlines(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockSender := NewMockStreamSender(mockCtrl)
 	fc := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
-	str := newStream(context.Background(), streamID, mockSender, fc, false)
+	str := newStream(context.Background(), streamID, mockSender, fc)
 
 	// SetDeadline sets both read and write deadlines
 	str.SetDeadline(time.Now().Add(-time.Second))
@@ -39,7 +39,7 @@ func TestStreamReceiveFinalSizeCallback(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockSender := NewMockStreamSender(mockCtrl)
 	fc := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
-	str := newStream(context.Background(), streamID, mockSender, fc, false)
+	str := newStream(context.Background(), streamID, mockSender, fc)
 
 	require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Data: []byte("foobar"), Fin: true}, monotime.Now()))
 
@@ -50,7 +50,8 @@ func TestStreamReceiveFinalSizeCallback(t *testing.T) {
 
 func TestStreamResetStreamAtFlowControl(t *testing.T) {
 	mockSender := NewMockStreamSender(gomock.NewController(t))
-	str := newStream(context.Background(), 1337, mockSender, newTestStreamFlowControllerWithSendWindow(1337, 3), true)
+	str := newStream(context.Background(), 1337, mockSender, newTestStreamFlowControllerWithSendWindow(1337, 3))
+	mockSender.EXPECT().supportsResetStreamAt().Return(true).AnyTimes()
 	mockSender.EXPECT().onHasStreamData(protocol.StreamID(1337), gomock.Any()).Times(2)
 	mockSender.EXPECT().onHasStreamControlFrame(protocol.StreamID(1337), str)
 	_, err := str.Write([]byte("foobar"))
@@ -109,7 +110,7 @@ func TestStreamCompletion(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		mockSender := NewMockStreamSender(mockCtrl)
 		fc := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
-		str := newStream(context.Background(), streamID, mockSender, fc, false)
+		str := newStream(context.Background(), streamID, mockSender, fc)
 
 		completeReadSide(t, str, mockCtrl)
 		mockSender.EXPECT().onStreamCompleted(streamID)
@@ -120,7 +121,7 @@ func TestStreamCompletion(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		mockSender := NewMockStreamSender(mockCtrl)
 		fc := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
-		str := newStream(context.Background(), streamID, mockSender, fc, false)
+		str := newStream(context.Background(), streamID, mockSender, fc)
 
 		completeWriteSide(t, str, mockCtrl, mockSender)
 		mockSender.EXPECT().onStreamCompleted(streamID)

@@ -18,10 +18,9 @@ import (
 type mockStream struct {
 	id protocol.StreamID
 
-	closed                bool
-	closeErr              error
-	sendWindow            protocol.ByteCount
-	supportsResetStreamAt bool
+	closed     bool
+	closeErr   error
+	sendWindow protocol.ByteCount
 }
 
 func (s *mockStream) closeForShutdown(err error) {
@@ -31,10 +30,6 @@ func (s *mockStream) closeForShutdown(err error) {
 
 func (s *mockStream) updateSendWindow(limit protocol.ByteCount) {
 	s.sendWindow = limit
-}
-
-func (s *mockStream) enableResetStreamAt() {
-	s.supportsResetStreamAt = true
 }
 
 func TestStreamsMapIncomingGettingStreams(t *testing.T) {

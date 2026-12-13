@@ -63,9 +63,8 @@ type SendStream struct {
 	// set if flow control credit for nextFrame was already consumed
 	nextFrameReserved bool
 
-	supportsResetStreamAt bool
-	finishedWriting       bool // set once Close() is called
-	finSent               bool // set when a STREAM_FRAME with FIN bit has been sent
+	finishedWriting bool // set once Close() is called
+	finSent         bool // set when a STREAM_FRAME with FIN bit has been sent
 	// Set when the application knows about the cancellation.
 	// This can happen because the application called CancelWrite,
 	// or because Write returned the error (for remote cancellations).
@@ -95,14 +94,12 @@ func newSendStream(
 	streamID protocol.StreamID,
 	sender streamSender,
 	flowController *streamFlowController,
-	supportsResetStreamAt bool,
 ) *SendStream {
 	s := &SendStream{
-		streamID:              streamID,
-		sender:                sender,
-		flowController:        flowController,
-		writeChan:             make(chan struct{}, 1),
-		supportsResetStreamAt: supportsResetStreamAt,
+		streamID:       streamID,
+		sender:         sender,
+		flowController: flowController,
+		writeChan:      make(chan struct{}, 1),
 	}
 	s.priorityValue.Store(encodeStreamPriority(defaultUrgency, true, 0))
 	s.ctx, s.ctxCancel = context.WithCancelCause(ctx)
@@ -756,12 +753,6 @@ func (s *SendStream) CancelWrite(errorCode StreamErrorCode) {
 	s.sender.onHasStreamControlFrame(s.streamID, s)
 }
 
-func (s *SendStream) enableResetStreamAt() {
-	s.mutex.Lock()
-	s.supportsResetStreamAt = true
-	s.mutex.Unlock()
-}
-
 func (s *SendStream) updateSendWindow(limit protocol.ByteCount) {
 	s.mutex.Lock()
 	updated := s.flowController.UpdateSendWindow(limit)
@@ -837,7 +828,7 @@ func (s *SendStream) getControlFrame(monotime.Time) (_ ackhandler.Frame, ok, has
 }
 
 func (s *SendStream) reliableOffset() protocol.ByteCount {
-	if !s.supportsResetStreamAt {
+	if s.reliableSize == 0 || !s.sender.supportsResetStreamAt() {
 		return 0
 	}
 	return s.reliableSize
