@@ -290,6 +290,15 @@ func TestStreamSplitting(t *testing.T) {
 	require.Equal(t, []byte("foo"), frame.Data)
 	require.Equal(t, protocol.ByteCount(0x100+3), f.Offset)
 	require.Equal(t, []byte("bar"), f.Data)
+	// small remainders don't use a pooled buffer
+	require.Less(t, cap(f.Data), protocol.MinStreamFrameBufferSize)
+	// large remainders do
+	f.Data = bytes.Repeat([]byte("foobar"), 100)
+	_, needsSplit = f.MaybeSplitOffFrame(f.Length(protocol.Version1)-300, protocol.Version1)
+	require.True(t, needsSplit)
+	require.Equal(t, bytes.Repeat([]byte("foobar"), 50), f.Data)
+	require.Equal(t, protocol.MaxPacketBufferSize, cap(f.Data))
+	require.NotPanics(t, f.PutBack)
 }
 
 func TestStreamSplittingNoSplitForShortFrame(t *testing.T) {
