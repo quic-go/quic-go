@@ -34,6 +34,9 @@ func (cr connRunners) ReplaceWithClosed(ids []protocol.ConnectionID, b []byte, e
 	}
 }
 
+// maxConnIDsToRetire is the maximum number of retired connection IDs that are kept until they expire.
+const maxConnIDsToRetire = 8 * protocol.MaxIssuedConnectionIDs
+
 type connIDToRetire struct {
 	t      monotime.Time
 	connID protocol.ConnectionID
@@ -128,6 +131,11 @@ func (m *connIDGenerator) queueConnIDForRetiring(connID protocol.ConnectionID, e
 		idx = len(m.connIDsToRetire)
 	}
 	m.connIDsToRetire = slices.Insert(m.connIDsToRetire, idx, connIDToRetire{t: expiry, connID: connID})
+	// The peer controls how quickly connection IDs are retired and, via the RTT, how long they're kept.
+	if len(m.connIDsToRetire) > maxConnIDsToRetire {
+		m.connRunners.RemoveConnectionID(m.connIDsToRetire[0].connID)
+		m.connIDsToRetire = m.connIDsToRetire[1:]
+	}
 }
 
 func (m *connIDGenerator) issueNewConnID() error {
