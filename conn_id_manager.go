@@ -252,17 +252,17 @@ func (h *connIDManager) HasRetireConnectionIDFrame() bool {
 	return len(h.retireQueue) > 0
 }
 
-func (h *connIDManager) GetRetireConnectionIDFrame() (ackhandler.Frame, bool) {
+func (h *connIDManager) GetRetireConnectionIDFrame(maxLen protocol.ByteCount, v protocol.Version) (ackhandler.Frame, bool) {
 	if len(h.retireQueue) == 0 {
 		return ackhandler.Frame{}, false
 	}
-	seq := h.retireQueue[0]
+	f := &wire.RetireConnectionIDFrame{SequenceNumber: h.retireQueue[0]}
+	if f.Length(v) > maxLen {
+		return ackhandler.Frame{}, false
+	}
 	h.retireQueue = h.retireQueue[1:]
-	h.retireInFlight = append(h.retireInFlight, seq)
-	return ackhandler.Frame{
-		Frame:   &wire.RetireConnectionIDFrame{SequenceNumber: seq},
-		Handler: (*connIDManagerRetireHandler)(h),
-	}, true
+	h.retireInFlight = append(h.retireInFlight, f.SequenceNumber)
+	return ackhandler.Frame{Frame: f, Handler: (*connIDManagerRetireHandler)(h)}, true
 }
 
 func (h *connIDManager) shouldUpdateConnID() bool {

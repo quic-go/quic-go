@@ -494,7 +494,7 @@ func TestConnIDManagerClose(t *testing.T) {
 func sendAndAckRetireFrames(m *connIDManager) []wire.Frame {
 	var frames []wire.Frame
 	for {
-		f, ok := m.GetRetireConnectionIDFrame()
+		f, ok := m.GetRetireConnectionIDFrame(protocol.MaxByteCount, protocol.Version1)
 		if !ok {
 			return frames
 		}
@@ -524,8 +524,8 @@ func TestConnIDManagerRetireConnectionIDFrames(t *testing.T) {
 	require.NoError(t, add(2))
 	// a retransmitted connection ID is only retired again once the RETIRE_CONNECTION_ID frame was acknowledged
 	require.NoError(t, add(1)) // queued
-	f0, _ := m.GetRetireConnectionIDFrame()
-	f1, _ := m.GetRetireConnectionIDFrame()
+	f0, _ := m.GetRetireConnectionIDFrame(protocol.MaxByteCount, protocol.Version1)
+	f1, _ := m.GetRetireConnectionIDFrame(protocol.MaxByteCount, protocol.Version1)
 	require.NoError(t, add(1)) // in flight
 	require.False(t, m.HasRetireConnectionIDFrame())
 	require.Equal(t, &wire.RetireConnectionIDFrame{SequenceNumber: 0}, f0.Frame)
@@ -534,14 +534,14 @@ func TestConnIDManagerRetireConnectionIDFrames(t *testing.T) {
 	// a lost frame is sent again, an acknowledged one is removed
 	f0.Handler.OnLost(f0.Frame)
 	f1.Handler.OnAcked(f1.Frame)
-	f, _ := m.GetRetireConnectionIDFrame()
+	f, _ := m.GetRetireConnectionIDFrame(protocol.MaxByteCount, protocol.Version1)
 	require.Equal(t, f0.Frame, f.Frame)
 
 	// retire connection IDs up to the limit, sending half of the frames, without acknowledging any
 	for seq := uint64(3); seq < maxRetiredConnIDs+2; seq++ {
 		require.NoError(t, add(seq))
 		if seq%2 == 0 {
-			m.GetRetireConnectionIDFrame()
+			m.GetRetireConnectionIDFrame(protocol.MaxByteCount, protocol.Version1)
 		}
 	}
 	require.ErrorIs(t, add(maxRetiredConnIDs+2), &qerr.TransportError{ErrorCode: qerr.ConnectionIDLimitError})
@@ -593,7 +593,7 @@ func benchmarkConnIDManager(b *testing.B, reordered bool) {
 			m.updateConnectionID()
 		}
 		for {
-			f, ok := m.GetRetireConnectionIDFrame()
+			f, ok := m.GetRetireConnectionIDFrame(protocol.MaxByteCount, protocol.Version1)
 			if !ok {
 				break
 			}
