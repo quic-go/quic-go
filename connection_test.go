@@ -44,7 +44,7 @@ func connectionOptCryptoSetup(cs *mocks.MockCryptoSetup) testConnectionOpt {
 func connectionOptConnFlowController(cfc *connectionFlowController) testConnectionOpt {
 	return func(conn *Conn) {
 		conn.connFlowController = cfc
-		conn.framer = newFramer(cfc, conn.connIDManager)
+		conn.framer = newFramer(cfc, conn.connIDManager, conn.connIDGenerator)
 	}
 }
 

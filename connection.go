@@ -313,7 +313,6 @@ var newConnection = func(
 		clientDestConnID,
 		statelessResetter,
 		&w.pathReceiver,
-		s.queueControlFrame,
 		connIDGenerator,
 	)
 	s.preSetup(&w.pathReceiver)
@@ -441,7 +440,6 @@ var newClientConnection = func(
 		protocol.ConnectionID{},
 		statelessResetter,
 		&w.pathReceiver,
-		s.queueControlFrame,
 		connIDGenerator,
 	)
 	s.ctx, s.ctxCancel = context.WithCancelCause(ctx)
@@ -559,7 +557,7 @@ func (c *Conn) preSetup(r *pathReceiver) {
 		c.config.RequireStreamCreditRelease,
 		c.perspective,
 	)
-	c.framer = newFramer(c.connFlowController, c.connIDManager)
+	c.framer = newFramer(c.connFlowController, c.connIDManager, c.connIDGenerator)
 	c.receivedPackets.Init(r)
 	c.notifyReceivedPacket = make(chan struct{}, 1)
 	c.closeChan = make(chan struct{}, 1)

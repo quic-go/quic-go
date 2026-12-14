@@ -84,6 +84,7 @@ type framer struct {
 	pathResponses      []*wire.PathResponseFrame
 	connFlowController *connectionFlowController
 	connIDManager      *connIDManager
+	connIDGenerator    *connIDGenerator
 
 	maxStreamsUni      protocol.StreamNum  // the latest MAX_STREAMS limit
 	maxStreamsBidi     protocol.StreamNum  // the latest MAX_STREAMS limit
@@ -103,7 +104,11 @@ type framer struct {
 	queuedTooManyControlFrames bool
 }
 
-func newFramer(connFlowController *connectionFlowController, connIDManager *connIDManager) *framer {
+func newFramer(
+	connFlowController *connectionFlowController,
+	connIDManager *connIDManager,
+	connIDGenerator *connIDGenerator,
+) *framer {
 	return &framer{
 		activeStreams:            make(map[protocol.StreamID]queuedStream),
 		retransmissionStreams:    make(map[protocol.StreamID]streamFrameGetter),
@@ -111,6 +116,7 @@ func newFramer(connFlowController *connectionFlowController, connIDManager *conn
 		streamsWithControlFrames: make(map[protocol.StreamID]streamControlFrameGetter),
 		connFlowController:       connFlowController,
 		connIDManager:            connIDManager,
+		connIDGenerator:          connIDGenerator,
 	}
 }
 
@@ -121,7 +127,7 @@ func (f *framer) HasData() bool {
 		f.streamsBlockedUniQueued || f.streamsBlockedBidiQueued || f.newTokenQueued
 	f.controlFrameMutex.Unlock()
 
-	if hasControlFrames || f.connIDManager.HasRetireConnectionIDFrame() {
+	if hasControlFrames || f.connIDManager.HasRetireConnectionIDFrame() || f.connIDGenerator.HasNewConnectionIDFrame() {
 		return true
 	}
 
@@ -404,6 +410,14 @@ func (f *framer) AppendControlFrames(
 	}
 	for {
 		frame, ok := f.connIDManager.GetRetireConnectionIDFrame(maxLen-length, v)
+		if !ok {
+			break
+		}
+		frames = append(frames, frame)
+		length += frame.Frame.Length(v)
+	}
+	for {
+		frame, ok := f.connIDGenerator.GetNewConnectionIDFrame(maxLen-length, v)
 		if !ok {
 			break
 		}
