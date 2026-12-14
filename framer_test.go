@@ -118,6 +118,21 @@ func TestFramerNewToken(t *testing.T) {
 	require.False(t, framer.HasData())
 }
 
+func TestFramerHandshakeDone(t *testing.T) {
+	framer := newTestFramer()
+	framer.QueueHandshakeDone()
+	require.True(t, framer.HasData())
+	frames, _ := framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.Len(t, frames, 1)
+	require.Equal(t, &wire.HandshakeDoneFrame{}, frames[0].Frame)
+	require.False(t, framer.HasData())
+
+	// a lost frame is sent again
+	frames[0].Handler.OnLost(frames[0].Frame)
+	retransmitted, _ := framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.Equal(t, frames, retransmitted)
+}
+
 func TestFramerRetireConnectionID(t *testing.T) {
 	m := newConnIDManager(
 		protocol.ParseConnectionID([]byte{1, 2, 3, 4}),
@@ -415,7 +430,7 @@ func TestFramerPacksSinglePathResponsePerPacket(t *testing.T) {
 	framer.QueuePathResponse(f1)
 	framer.QueuePathResponse(f2)
 	framer.QueueControlFrame(cf1)
-	framer.QueueControlFrame(cf2)
+	framer.QueueHandshakeDone()
 	// the first packet should contain a single PATH_RESPONSE frame, but all the other control frames
 	frames, _ := framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.Len(t, frames, 3)
