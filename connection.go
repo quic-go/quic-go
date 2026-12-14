@@ -603,10 +603,6 @@ func (c *Conn) run() (err error) {
 
 runLoop:
 	for {
-		if c.framer.QueuedTooManyControlFrames() {
-			c.setCloseError(&closeError{err: &qerr.TransportError{ErrorCode: InternalError}})
-			break runLoop
-		}
 		// Close immediately if requested
 		select {
 		case <-c.closeChan:
