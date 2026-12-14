@@ -203,7 +203,7 @@ func testPackLongHeaders(t *testing.T, includeACK bool) {
 	require.NoError(t, err)
 	require.NoError(t, tp.cryptoStreamManager.Write(protocol.EncryptionInitial, clientHello))
 	require.NoError(t, tp.cryptoStreamManager.Write(protocol.EncryptionInitial, make([]byte, 900-len(clientHello)))) // add some more data
-	tp.packer.retransmissionQueue.addHandshake(&wire.PingFrame{})
+	tp.retransmissionQueue.AckHandler(protocol.EncryptionHandshake).OnLost(&wire.CryptoFrame{Data: []byte("foobar")})
 
 	p, err := tp.packer.PackCoalescedPacket(false, maxPacketSize, now, protocol.Version1)
 	require.NoError(t, err)
@@ -217,14 +217,15 @@ func testPackLongHeaders(t *testing.T, includeACK bool) {
 		require.IsType(t, &wire.CryptoFrame{}, f.Frame)
 	}
 	require.Equal(t, protocol.EncryptionHandshake, p.longHdrPackets[1].EncryptionLevel())
-	require.Len(t, p.longHdrPackets[1].frames, 1)
-	require.IsType(t, &wire.PingFrame{}, p.longHdrPackets[1].frames[0].Frame)
 	if includeACK {
+		// the ACK frame was truncated, and the CRYPTO frame doesn't fit anymore
 		require.NotNil(t, p.longHdrPackets[1].ack)
-		// the ACK frame was truncated
 		require.Less(t, len(p.longHdrPackets[1].ack.AckRanges), numRanges)
+		require.Empty(t, p.longHdrPackets[1].frames)
 	} else {
 		require.Nil(t, p.longHdrPackets[1].ack)
+		require.Len(t, p.longHdrPackets[1].frames, 1)
+		require.IsType(t, &wire.CryptoFrame{}, p.longHdrPackets[1].frames[0].Frame)
 	}
 
 	hdrs, more := parsePacket(t, p.buffer.Data)
@@ -359,7 +360,6 @@ func TestPack0RTTPacket(t *testing.T) {
 	require.Equal(t, protocol.Encryption0RTT, p.longHdrPackets[0].EncryptionLevel())
 	require.Len(t, p.longHdrPackets[0].frames, 1)
 	require.Equal(t, cf.Frame, p.longHdrPackets[0].frames[0].Frame)
-	require.NotNil(t, p.longHdrPackets[0].frames[0].Handler)
 }
 
 // ACK frames can't be sent in 0-RTT packets
@@ -628,7 +628,6 @@ func TestPack1RTTPacketWithData(t *testing.T) {
 		tp.framer,
 		[]ackhandler.Frame{
 			{Frame: &wire.ResetStreamFrame{}, Handler: &mtuFinderAckHandler{}}, // set any non-nil ackhandler.FrameHandler
-			{Frame: &wire.MaxDataFrame{}},
 		},
 		[]ackhandler.StreamFrame{{Frame: f}},
 	)
@@ -639,20 +638,9 @@ func TestPack1RTTPacketWithData(t *testing.T) {
 	b, err := f.Append(nil, protocol.Version1)
 	require.NoError(t, err)
 	require.Len(t, p.StreamFrames, 1)
-	var sawResetStream, sawMaxData bool
-	for _, frame := range p.Frames {
-		switch frame.Frame.(type) {
-		case *wire.ResetStreamFrame:
-			sawResetStream = true
-			require.Equal(t, frame.Handler, &mtuFinderAckHandler{})
-		case *wire.MaxDataFrame:
-			sawMaxData = true
-			require.NotNil(t, frame.Handler)
-			require.NotEqual(t, frame.Handler, &mtuFinderAckHandler{})
-		}
-	}
-	require.True(t, sawResetStream)
-	require.True(t, sawMaxData)
+	require.Len(t, p.Frames, 1)
+	require.IsType(t, &wire.ResetStreamFrame{}, p.Frames[0].Frame)
+	require.Equal(t, &mtuFinderAckHandler{}, p.Frames[0].Handler)
 	require.Equal(t, f.StreamID, p.StreamFrames[0].Frame.StreamID)
 	require.Equal(t, buffer.Data[:6], []byte("foobar")) // make sure the packet was actually appended
 	require.Contains(t, string(buffer.Data), string(b))
@@ -693,37 +681,6 @@ func TestPack1RTTCryptoFrames(t *testing.T) {
 		data = append(data, cf.Data...)
 	}
 	require.Equal(t, ticket, data)
-}
-
-func TestPackFramesNotRetransmitted(t *testing.T) {
-	mockCtrl := gomock.NewController(t)
-	tp := newTestPacketPacker(t, mockCtrl, protocol.PerspectiveServer)
-	tp.pnManager.EXPECT().PeekPacketNumber(protocol.PacketNumberSpaceAppData).Return(protocol.PacketNumber(0x42), protocol.PacketNumberLen2)
-	tp.pnManager.EXPECT().PopPacketNumber(protocol.PacketNumberSpaceAppData).Return(protocol.PacketNumber(0x42))
-	tp.sealingManager.EXPECT().Get1RTTSealer().Return(newMockShortHeaderSealer(mockCtrl), nil)
-	tp.framer.EXPECT().HasData().Return(true)
-	tp.ackFramer.EXPECT().GetAckFrame(protocol.Encryption1RTT, gomock.Any(), false)
-	frames := []ackhandler.Frame{
-		{Frame: &wire.PathChallengeFrame{}},
-		{Frame: &wire.PathResponseFrame{}},
-		{Frame: &wire.PingFrame{}},
-		{Frame: &wire.DataBlockedFrame{}},
-	}
-	expectAppendFrames(tp.framer, frames, nil)
-	buffer := udp.GetPacketBuffer()
-	p, err := tp.packer.AppendPacket(buffer, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
-	require.NoError(t, err)
-	require.Len(t, p.Frames, 4)
-	for _, f := range p.Frames {
-		switch f.Frame.(type) {
-		case *wire.PathChallengeFrame, *wire.PathResponseFrame, *wire.PingFrame:
-			// this means that the frame won't be retransmitted.
-			require.Nil(t, f.Handler)
-		default:
-			require.NotNil(t, f.Handler)
-		}
-	}
-	require.NotZero(t, buffer.Len())
 }
 
 func TestPackDatagramFrames(t *testing.T) {
@@ -835,8 +792,8 @@ func TestPackDatagramFramesAfterControlFramesAndRetransmissions(t *testing.T) {
 	f := &wire.DatagramFrame{DataLenPresent: true}
 	f.Data = make([]byte, f.MaxDataLen(maxPacketSize-hdrLen-protocol.ByteCount(sealer.Overhead()), protocol.Version1))
 	tp.datagramQueue.Add(f)
-	retransmission := &wire.MaxStreamDataFrame{StreamID: 4, MaximumStreamData: 1337}
-	tp.retransmissionQueue.addAppData(retransmission)
+	retransmission := &wire.CryptoFrame{Data: []byte("foobar")}
+	tp.retransmissionQueue.AckHandler(protocol.Encryption1RTT).OnLost(retransmission)
 	controlFrame := &wire.MaxDataFrame{MaximumData: 0x1337}
 
 	tp.ackFramer.EXPECT().GetAckFrame(protocol.Encryption1RTT, gomock.Any(), false)
@@ -847,7 +804,13 @@ func TestPackDatagramFramesAfterControlFramesAndRetransmissions(t *testing.T) {
 	expectAppendFrames(tp.framer, []ackhandler.Frame{{Frame: controlFrame}}, nil)
 	p, err := tp.packer.AppendPacket(udp.GetPacketBuffer(), maxPacketSize, monotime.Now(), protocol.Version1)
 	require.NoError(t, err)
-	require.ElementsMatch(t, []wire.Frame{retransmission, controlFrame}, []wire.Frame{p.Frames[0].Frame, p.Frames[1].Frame})
+	require.ElementsMatch(t,
+		[]ackhandler.Frame{
+			{Frame: controlFrame},
+			{Frame: retransmission, Handler: tp.retransmissionQueue.AckHandler(protocol.Encryption1RTT)},
+		},
+		p.Frames,
+	)
 	// the DATAGRAM frame doesn't fit anymore, and is sent in the next packet
 	require.Equal(t, f, tp.datagramQueue.Peek())
 }
@@ -856,8 +819,8 @@ func TestPackRetransmissions(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	tp := newTestPacketPacker(t, mockCtrl, protocol.PerspectiveServer)
 	f := &wire.CryptoFrame{Data: []byte("Initial")}
-	tp.retransmissionQueue.addInitial(f)
-	tp.retransmissionQueue.addHandshake(&wire.CryptoFrame{Data: []byte("Handshake")})
+	tp.retransmissionQueue.AckHandler(protocol.EncryptionInitial).OnLost(f)
+	tp.retransmissionQueue.AckHandler(protocol.EncryptionHandshake).OnLost(&wire.CryptoFrame{Data: []byte("Handshake")})
 	tp.pnManager.EXPECT().PeekPacketNumber(protocol.PacketNumberSpaceInitial).Return(protocol.PacketNumber(0x42), protocol.PacketNumberLen2)
 	tp.pnManager.EXPECT().PopPacketNumber(protocol.PacketNumberSpaceInitial).Return(protocol.PacketNumber(0x42))
 	tp.sealingManager.EXPECT().GetInitialSealer().Return(newMockShortHeaderSealer(mockCtrl), nil)
@@ -945,13 +908,11 @@ func TestPackLongHeaderPadToAtLeast4Bytes(t *testing.T) {
 	tp.pnManager.EXPECT().PopPacketNumber(protocol.PacketNumberSpaceHandshake).Return(protocol.PacketNumber(0x42))
 
 	sealer := newMockShortHeaderSealer(mockCtrl)
-	tp.sealingManager.EXPECT().GetInitialSealer().Return(nil, handshake.ErrKeysDropped)
 	tp.sealingManager.EXPECT().GetHandshakeSealer().Return(sealer, nil)
-	tp.sealingManager.EXPECT().Get1RTTSealer().Return(nil, handshake.ErrKeysNotYetAvailable)
-	tp.retransmissionQueue.addHandshake(&wire.PingFrame{})
-	tp.ackFramer.EXPECT().GetAckFrame(protocol.EncryptionHandshake, gomock.Any(), false)
+	tp.ackFramer.EXPECT().GetAckFrame(protocol.EncryptionHandshake, gomock.Any(), true)
 
-	packet, err := tp.packer.PackCoalescedPacket(false, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	// a probe packet without any data only contains a PING frame
+	packet, err := tp.packer.PackPTOProbePacket(protocol.EncryptionHandshake, protocol.MaxByteCount, true, monotime.Now(), protocol.Version1)
 	require.NoError(t, err)
 	require.NotNil(t, packet)
 	require.Len(t, packet.longHdrPackets, 1)
