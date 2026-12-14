@@ -287,7 +287,7 @@ func FuzzFindSNI(f *testing.F) {
 			return
 		}
 		for cs.HasData() {
-			f := cs.PopCryptoFrame(5 + protocol.ByteCount(maxSize))
+			f := popCryptoFrame(cs, 5+protocol.ByteCount(maxSize))
 			if f == nil {
 				return
 			}

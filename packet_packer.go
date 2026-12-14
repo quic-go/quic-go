@@ -140,12 +140,11 @@ type packetPacker struct {
 
 	maxDatagramFrameSize protocol.ByteCount // the peer's max_datagram_frame_size
 
-	pnManager           packetNumberManager
-	framer              frameSource
-	acks                ackFrameSource
-	datagramQueue       *datagramQueue
-	retransmissionQueue *retransmissionQueue
-	rand                rand.Rand
+	pnManager     packetNumberManager
+	framer        frameSource
+	acks          ackFrameSource
+	datagramQueue *datagramQueue
+	rand          rand.Rand
 
 	numNonAckElicitingAcks int
 	qlogger                qlogwriter.Recorder
@@ -158,7 +157,6 @@ func newPacketPacker(
 	getDestConnID func() protocol.ConnectionID,
 	cryptoStreamManager *cryptoStreamManager,
 	packetNumberManager packetNumberManager,
-	retransmissionQueue *retransmissionQueue,
 	cryptoSetup sealingManager,
 	framer frameSource,
 	acks ackFrameSource,
@@ -174,7 +172,6 @@ func newPacketPacker(
 		getDestConnID:       getDestConnID,
 		srcConnID:           srcConnID,
 		cryptoStreamManager: cryptoStreamManager,
-		retransmissionQueue: retransmissionQueue,
 		datagramQueue:       datagramQueue,
 		perspective:         perspective,
 		framer:              framer,
@@ -544,13 +541,11 @@ func (p *packetPacker) maybeGetCryptoPacket(
 		return nil, payload{length: 0}
 	}
 
-	handler := p.retransmissionQueue.AckHandler(encLevel)
-	hasRetransmission := p.retransmissionQueue.HasData(encLevel)
 	hasCryptoData := p.cryptoStreamManager.HasData(encLevel)
 
-	ack := p.acks.GetAckFrame(encLevel, now, !hasRetransmission && !hasCryptoData)
+	ack := p.acks.GetAckFrame(encLevel, now, !hasCryptoData)
 	var pl payload
-	if !hasCryptoData && !hasRetransmission && ack == nil {
+	if !hasCryptoData && ack == nil {
 		if !addPingIfEmpty {
 			// nothing to send
 			return nil, payload{}
@@ -569,31 +564,15 @@ func (p *packetPacker) maybeGetCryptoPacket(
 		pl.length = ack.Length(v)
 		maxPacketSize -= pl.length
 	}
-	if hasRetransmission {
-		for {
-			frame := p.retransmissionQueue.GetFrame(encLevel, maxPacketSize, v)
-			if frame == nil {
-				break
-			}
-			pl.frames = append(pl.frames, ackhandler.Frame{
-				Frame:   frame,
-				Handler: p.retransmissionQueue.AckHandler(encLevel),
-			})
-			frameLen := frame.Length(v)
-			pl.length += frameLen
-			maxPacketSize -= frameLen
+	for p.cryptoStreamManager.HasData(encLevel) {
+		f, ok := p.cryptoStreamManager.PopCryptoFrame(encLevel, maxPacketSize, v)
+		if !ok {
+			break
 		}
-		return hdr, pl
-	} else {
-		for p.cryptoStreamManager.HasData(encLevel) {
-			cf := p.cryptoStreamManager.PopCryptoFrame(encLevel, maxPacketSize)
-			if cf == nil {
-				break
-			}
-			pl.frames = append(pl.frames, ackhandler.Frame{Frame: cf, Handler: handler})
-			pl.length += cf.Length(v)
-			maxPacketSize -= cf.Length(v)
-		}
+		pl.frames = append(pl.frames, f)
+		frameLen := f.Frame.Length(v)
+		pl.length += frameLen
+		maxPacketSize -= frameLen
 	}
 	return hdr, pl
 }
@@ -662,12 +641,11 @@ func (p *packetPacker) composeNextPacket(
 	}
 
 	hasData := p.framer.HasData()
-	hasRetransmission := p.retransmissionQueue.HasData(protocol.Encryption1RTT)
 	hasCryptoData := p.cryptoStreamManager.HasData(protocol.Encryption1RTT)
 
 	var pl payload
 	if ackAllowed {
-		if ack := p.acks.GetAckFrame(protocol.Encryption1RTT, now, !hasRetransmission && !hasData && !hasCryptoData); ack != nil {
+		if ack := p.acks.GetAckFrame(protocol.Encryption1RTT, now, !hasData && !hasCryptoData); ack != nil {
 			ack.Truncate(maxPayloadSize, v)
 			pl.ack = ack
 			pl.length += ack.Length(v)
@@ -680,26 +658,15 @@ func (p *packetPacker) composeNextPacket(
 		pl.length += lengthAdded
 	}
 
-	if hasRetransmission {
-		for {
-			remainingLen := maxPayloadSize - pl.length
-			if remainingLen < protocol.MinStreamFrameSize {
-				break
-			}
-			f := p.retransmissionQueue.GetFrame(protocol.Encryption1RTT, remainingLen, v)
-			if f == nil {
-				break
-			}
-			pl.frames = append(pl.frames, ackhandler.Frame{Frame: f, Handler: p.retransmissionQueue.AckHandler(protocol.Encryption1RTT)})
-			pl.length += f.Length(v)
-		}
-	}
-
 	// The server sends session tickets in 1-RTT CRYPTO frames.
 	if hasCryptoData {
-		if f := p.cryptoStreamManager.PopCryptoFrame(protocol.Encryption1RTT, maxPayloadSize-pl.length); f != nil {
-			pl.frames = append(pl.frames, ackhandler.Frame{Frame: f, Handler: p.retransmissionQueue.AckHandler(protocol.Encryption1RTT)})
-			pl.length += f.Length(v)
+		for {
+			f, ok := p.cryptoStreamManager.PopCryptoFrame(protocol.Encryption1RTT, maxPayloadSize-pl.length, v)
+			if !ok {
+				break
+			}
+			pl.frames = append(pl.frames, f)
+			pl.length += f.Frame.Length(v)
 		}
 	}
 

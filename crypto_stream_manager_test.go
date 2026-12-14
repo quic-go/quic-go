@@ -71,6 +71,7 @@ func TestCryptoStreamManagerDrop(t *testing.T) {
 		require.True(t, csm.HasData(encLevel))
 		csm.Drop(encLevel)
 		require.False(t, csm.HasData(encLevel))
-		require.Nil(t, csm.PopCryptoFrame(encLevel, protocol.MaxByteCount))
+		_, ok := csm.PopCryptoFrame(encLevel, protocol.MaxByteCount, protocol.Version1)
+		require.False(t, ok)
 	}
 }
