@@ -83,9 +83,10 @@ func TestCryptoFrameMaxDataLength(t *testing.T) {
 }
 
 func TestCryptoFrameSplitting(t *testing.T) {
+	data := []byte("foobar")
 	f := &CryptoFrame{
 		Offset: 0x1337,
-		Data:   []byte("foobar"),
+		Data:   data,
 	}
 	hdrLen := f.Length(protocol.Version1) - 6
 	new, needsSplit := f.MaybeSplitOffFrame(hdrLen+3, protocol.Version1)
@@ -94,6 +95,9 @@ func TestCryptoFrameSplitting(t *testing.T) {
 	require.Equal(t, protocol.ByteCount(0x1337), new.Offset)
 	require.Equal(t, []byte("bar"), f.Data)
 	require.Equal(t, protocol.ByteCount(0x1337+3), f.Offset)
+	// the split-off frame doesn't use the original buffer
+	data[0] = 'x'
+	require.Equal(t, []byte("foo"), new.Data)
 }
 
 func TestCryptoFrameNoSplitWhenEnoughSpace(t *testing.T) {
