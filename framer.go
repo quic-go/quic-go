@@ -143,20 +143,23 @@ func (f *framer) HasData() bool {
 	return false
 }
 
+func (f *framer) QueuePathResponse(frame *wire.PathResponseFrame) {
+	f.controlFrameMutex.Lock()
+	defer f.controlFrameMutex.Unlock()
+
+	// Only queue up to maxPathResponses PATH_RESPONSE frames.
+	// This limit should be high enough to never be hit in practice,
+	// unless the peer is doing something malicious.
+	if len(f.pathResponses) >= maxPathResponses {
+		return
+	}
+	f.pathResponses = append(f.pathResponses, frame)
+}
+
 func (f *framer) QueueControlFrame(frame wire.Frame) {
 	f.controlFrameMutex.Lock()
 	defer f.controlFrameMutex.Unlock()
 
-	if pr, ok := frame.(*wire.PathResponseFrame); ok {
-		// Only queue up to maxPathResponses PATH_RESPONSE frames.
-		// This limit should be high enough to never be hit in practice,
-		// unless the peer is doing something malicious.
-		if len(f.pathResponses) >= maxPathResponses {
-			return
-		}
-		f.pathResponses = append(f.pathResponses, pr)
-		return
-	}
 	// This is a hack.
 	if len(f.controlFrames) >= maxControlFrames {
 		f.queuedTooManyControlFrames = true
@@ -347,6 +350,7 @@ func (f *framer) AppendControlFrames(
 		frame := f.pathResponses[0]
 		frameLen := frame.Length(v)
 		if frameLen <= maxLen {
+			// Lost PATH_RESPONSE frames aren't retransmitted (RFC 9000, Section 13.3).
 			frames = append(frames, ackhandler.Frame{Frame: frame})
 			length += frameLen
 			f.pathResponses = f.pathResponses[1:]

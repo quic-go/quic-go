@@ -413,7 +413,7 @@ func TestFramerDetectsFramePathResponseDoS(t *testing.T) {
 		var f wire.PathResponseFrame
 		binary.BigEndian.PutUint64(f.Data[:], rand.Uint64())
 		pathResponses = append(pathResponses, &f)
-		framer.QueueControlFrame(&f)
+		framer.QueuePathResponse(&f)
 	}
 	for i := range maxPathResponses {
 		require.True(t, framer.HasData())
@@ -434,8 +434,8 @@ func TestFramerPacksSinglePathResponsePerPacket(t *testing.T) {
 	f2 := &wire.PathResponseFrame{Data: [8]byte{2, 3, 4, 5, 6, 7, 8, 9}}
 	cf1 := &wire.DataBlockedFrame{MaximumData: 1337}
 	cf2 := &wire.HandshakeDoneFrame{}
-	framer.QueueControlFrame(f1)
-	framer.QueueControlFrame(f2)
+	framer.QueuePathResponse(f1)
+	framer.QueuePathResponse(f2)
 	framer.QueueControlFrame(cf1)
 	framer.QueueControlFrame(cf2)
 	// the first packet should contain a single PATH_RESPONSE frame, but all the other control frames
