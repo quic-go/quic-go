@@ -10,6 +10,7 @@ import (
 
 	ossfuzzseeds "github.com/quic-go/go-ossfuzz-seeds"
 	"github.com/quic-go/quic-go/internal/protocol"
+	"github.com/quic-go/quic-go/internal/wire"
 
 	"github.com/stretchr/testify/require"
 )
@@ -1550,7 +1551,7 @@ func FuzzFrameSorter(f *testing.F) {
 	)
 
 	// Each operation is encoded as 3 bytes: 1 byte op type, 1 byte offset, 1 byte length.
-	// maxStreamLen is chosen larger than protocol.MinStreamFrameBufferSize so that overlapping
+	// maxStreamLen is chosen larger than wire.MinStreamFrameBufferSize so that overlapping
 	// frames can be cut down to less than that threshold. This ensures the small-cut code path
 	// in frameSorter.push (which copies the cut frame and fires the doneCb early) is exercised,
 	// while still allowing un-cut frames to be at or above the minimum size.
@@ -1561,7 +1562,7 @@ func FuzzFrameSorter(f *testing.F) {
 	)
 	// If MinStreamFrameBufferSize is ever changed to grow beyond maxStreamLen,
 	// the small-cut path becomes unreachable. Keep them in sync.
-	require.Less(f, protocol.MinStreamFrameBufferSize, maxStreamLen)
+	require.Less(f, wire.MinStreamFrameBufferSize, maxStreamLen)
 
 	corpus := ossfuzzseeds.New(f)
 	for _, seed := range [][]uint8{

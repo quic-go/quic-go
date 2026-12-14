@@ -100,12 +100,12 @@ func TestParseStreamFrameErrorsOnEOFs(t *testing.T) {
 
 func TestParseStreamUsesBufferForLongFrames(t *testing.T) {
 	data := encodeVarInt(0x12345) // stream ID
-	data = append(data, bytes.Repeat([]byte{'f'}, protocol.MinStreamFrameBufferSize)...)
+	data = append(data, bytes.Repeat([]byte{'f'}, MinStreamFrameBufferSize)...)
 	frame, l, err := ParseStreamFrame(data, 0x8, protocol.Version1)
 	require.NoError(t, err)
 	require.Equal(t, protocol.StreamID(0x12345), frame.StreamID)
-	require.Equal(t, bytes.Repeat([]byte{'f'}, protocol.MinStreamFrameBufferSize), frame.Data)
-	require.Equal(t, protocol.ByteCount(protocol.MinStreamFrameBufferSize), frame.DataLen())
+	require.Equal(t, bytes.Repeat([]byte{'f'}, MinStreamFrameBufferSize), frame.Data)
+	require.Equal(t, protocol.ByteCount(MinStreamFrameBufferSize), frame.DataLen())
 	require.False(t, frame.Fin)
 	require.True(t, frame.fromPool)
 	require.Equal(t, len(data), l)
@@ -114,12 +114,12 @@ func TestParseStreamUsesBufferForLongFrames(t *testing.T) {
 
 func TestParseStreamDoesNotUseBufferForShortFrames(t *testing.T) {
 	data := encodeVarInt(0x12345) // stream ID
-	data = append(data, bytes.Repeat([]byte{'f'}, protocol.MinStreamFrameBufferSize-1)...)
+	data = append(data, bytes.Repeat([]byte{'f'}, MinStreamFrameBufferSize-1)...)
 	frame, l, err := ParseStreamFrame(data, 0x8, protocol.Version1)
 	require.NoError(t, err)
 	require.Equal(t, protocol.StreamID(0x12345), frame.StreamID)
-	require.Equal(t, bytes.Repeat([]byte{'f'}, protocol.MinStreamFrameBufferSize-1), frame.Data)
-	require.Equal(t, protocol.ByteCount(protocol.MinStreamFrameBufferSize-1), frame.DataLen())
+	require.Equal(t, bytes.Repeat([]byte{'f'}, MinStreamFrameBufferSize-1), frame.Data)
+	require.Equal(t, protocol.ByteCount(MinStreamFrameBufferSize-1), frame.DataLen())
 	require.False(t, frame.Fin)
 	require.False(t, frame.fromPool)
 	require.Equal(t, len(data), l)
@@ -291,7 +291,7 @@ func TestStreamSplitting(t *testing.T) {
 	require.Equal(t, protocol.ByteCount(0x100+3), f.Offset)
 	require.Equal(t, []byte("bar"), f.Data)
 	// small remainders don't use a pooled buffer
-	require.Less(t, cap(f.Data), protocol.MinStreamFrameBufferSize)
+	require.Less(t, cap(f.Data), MinStreamFrameBufferSize)
 	// large remainders do
 	f.Data = bytes.Repeat([]byte("foobar"), 100)
 	_, needsSplit = f.MaybeSplitOffFrame(f.Length(protocol.Version1)-300, protocol.Version1)
