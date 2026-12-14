@@ -987,9 +987,6 @@ func (c *Conn) handleHandshakeComplete(now monotime.Time) error {
 		if err := c.cryptoStreamManager.Write(protocol.Encryption1RTT, ticket); err != nil {
 			return err
 		}
-		if cf := c.cryptoStreamManager.PopCryptoFrame(protocol.Encryption1RTT, protocol.MaxByteCount); cf != nil {
-			c.queueControlFrame(cf)
-		}
 	}
 	token, err := c.tokenGenerator.NewToken(c.conn.RemoteAddr(), c.rttStats.SmoothedRTT(), c.version)
 	if err != nil {

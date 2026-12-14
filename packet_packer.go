@@ -663,10 +663,11 @@ func (p *packetPacker) composeNextPacket(
 
 	hasData := p.framer.HasData()
 	hasRetransmission := p.retransmissionQueue.HasData(protocol.Encryption1RTT)
+	hasCryptoData := p.cryptoStreamManager.HasData(protocol.Encryption1RTT)
 
 	var pl payload
 	if ackAllowed {
-		if ack := p.acks.GetAckFrame(protocol.Encryption1RTT, now, !hasRetransmission && !hasData); ack != nil {
+		if ack := p.acks.GetAckFrame(protocol.Encryption1RTT, now, !hasRetransmission && !hasData && !hasCryptoData); ack != nil {
 			ack.Truncate(maxPayloadSize, v)
 			pl.ack = ack
 			pl.length += ack.Length(v)
@@ -689,6 +690,14 @@ func (p *packetPacker) composeNextPacket(
 			if f == nil {
 				break
 			}
+			pl.frames = append(pl.frames, ackhandler.Frame{Frame: f, Handler: p.retransmissionQueue.AckHandler(protocol.Encryption1RTT)})
+			pl.length += f.Length(v)
+		}
+	}
+
+	// The server sends session tickets in 1-RTT CRYPTO frames.
+	if hasCryptoData {
+		if f := p.cryptoStreamManager.PopCryptoFrame(protocol.Encryption1RTT, maxPayloadSize-pl.length); f != nil {
 			pl.frames = append(pl.frames, ackhandler.Frame{Frame: f, Handler: p.retransmissionQueue.AckHandler(protocol.Encryption1RTT)})
 			pl.length += f.Length(v)
 		}
