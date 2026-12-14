@@ -21,9 +21,6 @@ const (
 // (which is the RESET_STREAM frame).
 const maxStreamControlFrameSize = 25
 
-// The largest RETIRE_CONNECTION_ID frame: the frame type and an 8-byte sequence number.
-const maxRetireConnectionIDFrameSize = 9
-
 // sendState says what a stream can send after popping a STREAM frame.
 type sendState uint8
 
@@ -405,8 +402,8 @@ func (f *framer) AppendControlFrames(
 			f.newTokenQueued = false
 		}
 	}
-	for maxLen-length >= maxRetireConnectionIDFrameSize {
-		frame, ok := f.connIDManager.GetRetireConnectionIDFrame()
+	for {
+		frame, ok := f.connIDManager.GetRetireConnectionIDFrame(maxLen-length, v)
 		if !ok {
 			break
 		}

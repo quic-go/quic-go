@@ -149,7 +149,8 @@ func TestFramerRetireConnectionID(t *testing.T) {
 	framer := newFramer(newConnectionFlowController(0, 0, nil, nil, nil), m)
 	require.True(t, framer.HasData())
 	// only one frame fits
-	frames, length := framer.AppendControlFrames(nil, maxRetireConnectionIDFrameSize, monotime.Now(), protocol.Version1)
+	frameLen := (&wire.RetireConnectionIDFrame{}).Length(protocol.Version1)
+	frames, length := framer.AppendControlFrames(nil, frameLen, monotime.Now(), protocol.Version1)
 	require.Len(t, frames, 1)
 	require.Equal(t, &wire.RetireConnectionIDFrame{SequenceNumber: 0}, frames[0].Frame)
 	require.Equal(t, frames[0].Frame.Length(protocol.Version1), length)
