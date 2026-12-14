@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/quic-go/quic-go/internal/ackhandler"
 	"github.com/quic-go/quic-go/internal/protocol"
 	"github.com/quic-go/quic-go/internal/qerr"
 	"github.com/quic-go/quic-go/internal/wire"
@@ -87,6 +88,19 @@ func expectedCryptoFrameLen(offset protocol.ByteCount) protocol.ByteCount {
 	return f.Length(protocol.Version1)
 }
 
+func popCryptoFrame(
+	str interface {
+		PopCryptoFrame(protocol.ByteCount, protocol.Version) (ackhandler.Frame, bool)
+	},
+	maxLen protocol.ByteCount,
+) *wire.CryptoFrame {
+	f, ok := str.PopCryptoFrame(maxLen, protocol.Version1)
+	if !ok {
+		return nil
+	}
+	return f.Frame.(*wire.CryptoFrame)
+}
+
 func TestCryptoStreamWrite(t *testing.T) {
 	str := newCryptoStream()
 
@@ -101,17 +115,37 @@ func TestCryptoStreamWrite(t *testing.T) {
 	require.True(t, str.HasData())
 
 	for i := range expectedCryptoFrameLen(0) {
-		require.Nil(t, str.PopCryptoFrame(i))
+		require.Nil(t, popCryptoFrame(str, i))
 	}
 
-	f := str.PopCryptoFrame(expectedCryptoFrameLen(0) + 1)
+	f := popCryptoFrame(str, expectedCryptoFrameLen(0)+1)
 	require.Equal(t, &wire.CryptoFrame{Data: []byte("f")}, f)
 	require.True(t, str.HasData())
-	f = str.PopCryptoFrame(expectedCryptoFrameLen(1) + 3)
+	f = popCryptoFrame(str, expectedCryptoFrameLen(1)+3)
 	// the three write calls were coalesced into a single frame
 	require.Equal(t, &wire.CryptoFrame{Offset: 1, Data: []byte("oob")}, f)
-	f = str.PopCryptoFrame(protocol.MaxByteCount)
+	f = popCryptoFrame(str, protocol.MaxByteCount)
 	require.Equal(t, &wire.CryptoFrame{Offset: 4, Data: []byte("arbaz")}, f)
+	require.False(t, str.HasData())
+}
+
+func TestCryptoStreamRetransmissions(t *testing.T) {
+	str := newCryptoStream()
+	_, err := str.Write([]byte("foobar"))
+	require.NoError(t, err)
+	f, ok := str.PopCryptoFrame(protocol.MaxByteCount, protocol.Version1)
+	require.True(t, ok)
+	require.False(t, str.HasData())
+	f.Handler.OnLost(f.Frame)
+	require.True(t, str.HasData())
+	_, err = str.Write([]byte("baz"))
+	require.NoError(t, err)
+
+	// lost frames are sent before new data, and split if necessary
+	require.Nil(t, popCryptoFrame(str, 2))
+	require.Equal(t, &wire.CryptoFrame{Data: []byte("foo")}, popCryptoFrame(str, expectedCryptoFrameLen(0)+3))
+	require.Equal(t, &wire.CryptoFrame{Offset: 3, Data: []byte("bar")}, popCryptoFrame(str, protocol.MaxByteCount))
+	require.Equal(t, &wire.CryptoFrame{Offset: 6, Data: []byte("baz")}, popCryptoFrame(str, protocol.MaxByteCount))
 	require.False(t, str.HasData())
 }
 
@@ -120,12 +154,12 @@ func TestInitialCryptoStreamServer(t *testing.T) {
 	_, err := str.Write([]byte("foobar"))
 	require.NoError(t, err)
 
-	f := str.PopCryptoFrame(expectedCryptoFrameLen(0) + 3)
+	f := popCryptoFrame(str, expectedCryptoFrameLen(0)+3)
 	require.Equal(t, &wire.CryptoFrame{Offset: 0, Data: []byte("foo")}, f)
 	require.True(t, str.HasData())
 
 	// append another CRYPTO frame to the existing slice
-	f = str.PopCryptoFrame(expectedCryptoFrameLen(3) + 3)
+	f = popCryptoFrame(str, expectedCryptoFrameLen(3)+3)
 	require.Equal(t, &wire.CryptoFrame{Offset: 3, Data: []byte("bar")}, f)
 	require.False(t, str.HasData())
 }
@@ -170,26 +204,26 @@ func TestInitialCryptoStreamClientStatic(t *testing.T) {
 
 	segments := make(map[protocol.ByteCount][]byte)
 
-	f1 := str.PopCryptoFrame(protocol.MaxByteCount)
+	f1 := popCryptoFrame(str, protocol.MaxByteCount)
 	require.NotNil(t, f1)
 	segments[f1.Offset] = f1.Data
 	require.True(t, str.HasData())
 
-	f2 := str.PopCryptoFrame(protocol.MaxByteCount)
+	f2 := popCryptoFrame(str, protocol.MaxByteCount)
 	require.NotNil(t, f2)
 	require.NotContains(t, segments, f2.Offset)
 	segments[f2.Offset] = f2.Data
 	require.True(t, str.HasData())
 	require.NotEqual(t, f2.Offset, protocol.ByteCount(len(f1.Data)))
 
-	f3 := str.PopCryptoFrame(protocol.MaxByteCount)
+	f3 := popCryptoFrame(str, protocol.MaxByteCount)
 	require.NotNil(t, f2)
 	require.NotContains(t, segments, f3.Offset)
 	segments[f3.Offset] = f3.Data
 	require.True(t, str.HasData())
 	require.NotEqual(t, f3.Offset, protocol.ByteCount(len(f2.Data)))
 
-	f4 := str.PopCryptoFrame(protocol.MaxByteCount)
+	f4 := popCryptoFrame(str, protocol.MaxByteCount)
 	require.NotNil(t, f4)
 	require.NotContains(t, segments, f4.Offset)
 	segments[f4.Offset] = f4.Data
@@ -266,7 +300,7 @@ func testInitialCryptoStreamClientRandomizedSizes(t *testing.T, clientHello []by
 		} else {
 			maxSize = protocol.ByteCount(mrand.IntN(32) + 1)
 		}
-		f := str.PopCryptoFrame(maxSize)
+		f := popCryptoFrame(str, maxSize)
 		if f == nil {
 			continue
 		}
