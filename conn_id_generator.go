@@ -133,6 +133,7 @@ func (m *connIDGenerator) queueConnIDForRetiring(connID protocol.ConnectionID, e
 	m.connIDsToRetire = slices.Insert(m.connIDsToRetire, idx, connIDToRetire{t: expiry, connID: connID})
 	// Without a limit, a peer could grow this list indefinitely by retiring each connection ID
 	// as soon as we issue it, while delaying its ACKs to inflate the PTO.
+	// Removing the connection ID that expires first only means we stop routing its packets a bit earlier.
 	if len(m.connIDsToRetire) > maxConnIDsToRetire {
 		m.connRunners.RemoveConnectionID(m.connIDsToRetire[0].connID)
 		m.connIDsToRetire = m.connIDsToRetire[1:]
