@@ -101,6 +101,7 @@ type framer struct {
 	streamsBlockedBidiQueued bool // a STREAMS_BLOCKED frame needs to be sent
 	newTokenQueued           bool // a NEW_TOKEN frame needs to be sent
 	handshakeDoneQueued      bool // a HANDSHAKE_DONE frame needs to be sent
+	pingQueued               bool // a PING frame needs to be sent
 
 	queuedTooManyControlFrames bool
 }
@@ -125,7 +126,8 @@ func (f *framer) HasData() bool {
 	f.controlFrameMutex.Lock()
 	hasControlFrames := len(f.streamsWithControlFrames) > 0 || len(f.controlFrames) > 0 || len(f.pathResponses) > 0 ||
 		f.maxStreamsUniQueued || f.maxStreamsBidiQueued || f.maxDataQueued || f.dataBlockedQueued ||
-		f.streamsBlockedUniQueued || f.streamsBlockedBidiQueued || f.newTokenQueued || f.handshakeDoneQueued
+		f.streamsBlockedUniQueued || f.streamsBlockedBidiQueued || f.newTokenQueued ||
+		f.handshakeDoneQueued || f.pingQueued
 	f.controlFrameMutex.Unlock()
 
 	if hasControlFrames || f.connIDManager.HasRetireConnectionIDFrame() || f.connIDGenerator.HasNewConnectionIDFrame() {
@@ -223,6 +225,14 @@ func (f *framer) QueueHandshakeDone() {
 	defer f.controlFrameMutex.Unlock()
 
 	f.handshakeDoneQueued = true
+}
+
+// QueuePing queues a PING frame.
+func (f *framer) QueuePing() {
+	f.controlFrameMutex.Lock()
+	defer f.controlFrameMutex.Unlock()
+
+	f.pingQueued = true
 }
 
 // AppendStreamFrames appends STREAM frames, retransmitting lost STREAM data before sending new STREAM data.
@@ -466,6 +476,16 @@ func (f *framer) AppendControlFrames(
 			// It is rare that a stream has more than one control frame to queue.
 			// We don't want to spawn another loop for just to cover that case.
 			goto start
+		}
+	}
+
+	if f.pingQueued {
+		frame := &wire.PingFrame{}
+		if frameLen := frame.Length(v); length+frameLen <= maxLen {
+			// Lost PING frames don't need to be repaired (RFC 9000, Section 13.3).
+			frames = append(frames, ackhandler.Frame{Frame: frame})
+			length += frameLen
+			f.pingQueued = false
 		}
 	}
 

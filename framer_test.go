@@ -133,6 +133,16 @@ func TestFramerHandshakeDone(t *testing.T) {
 	require.Equal(t, frames, retransmitted)
 }
 
+func TestFramerPing(t *testing.T) {
+	framer := newTestFramer()
+	framer.QueuePing()
+	framer.QueuePing()
+	require.True(t, framer.HasData())
+	frames, _ := framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.Equal(t, []ackhandler.Frame{{Frame: &wire.PingFrame{}}}, frames)
+	require.False(t, framer.HasData())
+}
+
 func TestFramerRetireConnectionID(t *testing.T) {
 	m := newConnIDManager(
 		protocol.ParseConnectionID([]byte{1, 2, 3, 4}),
@@ -223,7 +233,7 @@ func TestFramerStreamControlFrames(t *testing.T) {
 	mdf2 := &wire.MaxStreamDataFrame{StreamID: streamID, MaximumStreamData: 1338}
 
 	framer := newTestFramerWithFlowController(newConnectionFlowController(0, 0, nil, nil, nil))
-	framer.QueueControlFrame(ping)
+	framer.QueuePing()
 	str := NewMockStreamControlFrameGetter(gomock.NewController(t))
 	framer.AddStreamWithControlFrames(streamID, str)
 	now := monotime.Now()
@@ -974,7 +984,7 @@ func TestFramer0RTTRejection(t *testing.T) {
 
 	framer := newTestFramerWithFlowController(newConnectionFlowController(0, 0, nil, nil, nil))
 	framer.QueueControlFrame(ncid)
-	framer.QueueControlFrame(ping)
+	framer.QueuePing()
 	framer.UpdateStreamsBlocked(protocol.StreamTypeBidi, 13, true)
 	framer.QueueMaxStreams(protocol.StreamTypeBidi, 14)
 	framer.QueueMaxData()
