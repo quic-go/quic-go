@@ -3365,7 +3365,7 @@ func testConnectionConnectionIDChanges(t *testing.T, sendRetry bool) {
 						Header: qlog.PacketHeader{
 							PacketType:       qlog.PacketTypeRetry,
 							SrcConnectionID:  retryConnID,
-							DestConnectionID: dstConnID,
+							DestConnectionID: tc.srcConnID,
 							Version:          protocol.Version1,
 							Token:            &qlog.Token{Raw: []byte("foobar")},
 						},
