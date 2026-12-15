@@ -148,19 +148,22 @@ func TestSettingsFrame(t *testing.T) {
 
 func TestPushPromiseFrame(t *testing.T) {
 	check(t, PushPromiseFrame{}, `{
-		"frame_type": "push_promise"
+		"frame_type": "unknown",
+		"frame_type_value": 5
 	}`)
 }
 
 func TestCancelPushFrame(t *testing.T) {
 	check(t, CancelPushFrame{}, `{
-		"frame_type": "cancel_push"
+		"frame_type": "unknown",
+		"frame_type_value": 3
 	}`)
 }
 
 func TestMaxPushIDFrame(t *testing.T) {
 	check(t, MaxPushIDFrame{}, `{
-		"frame_type": "max_push_id"
+		"frame_type": "unknown",
+		"frame_type_value": 13
 	}`)
 }
 

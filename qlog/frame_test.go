@@ -111,6 +111,7 @@ func TestResetStreamFrame(t *testing.T) {
 		`{
 			"frame_type": "reset_stream",
 			"stream_id": 987,
+			"error": "unknown",
 			"error_code": 42,
 			"final_size": 1234
 		}`,
@@ -128,6 +129,7 @@ func TestResetStreamAtFrame(t *testing.T) {
 		`{
 			"frame_type": "reset_stream_at",
 			"stream_id": 987,
+			"error": "unknown",
 			"error_code": 42,
 			"final_size": 1234,
 			"reliable_size": 999
@@ -168,6 +170,7 @@ func TestStopSendingFrame(t *testing.T) {
 		`{
 			"frame_type": "stop_sending",
 			"stream_id": 987,
+			"error": "unknown",
 			"error_code": 42
 		}`,
 	)

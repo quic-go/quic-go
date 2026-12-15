@@ -31,18 +31,20 @@ func (f Frame) encode(enc *jsontext.Encoder, raw RawInfo) error {
 		frame.encode(&h)
 	case SettingsFrame:
 		frame.encode(&h)
-	case PushPromiseFrame:
-		frame.encode(&h)
-	case CancelPushFrame:
-		frame.encode(&h)
-	case MaxPushIDFrame:
-		frame.encode(&h)
 	case PriorityUpdateFrame:
 		frame.encode(&h)
 	case ReservedFrame:
 		frame.encode(&h)
 	case UnknownFrame:
 		frame.encode(&h)
+	// We skip server push frames without parsing the push ID or headers
+	// required by their qlog definitions.
+	case CancelPushFrame:
+		UnknownFrame{Type: 0x3}.encode(&h)
+	case PushPromiseFrame:
+		UnknownFrame{Type: 0x5}.encode(&h)
+	case MaxPushIDFrame:
+		UnknownFrame{Type: 0xd}.encode(&h)
 	}
 	h.WriteToken(jsontext.EndObject)
 	return h.err
@@ -162,26 +164,11 @@ func (f *SettingsFrame) encode(h *encoderHelper) {
 // A PushPromiseFrame is a PUSH_PROMISE frame
 type PushPromiseFrame struct{}
 
-func (f *PushPromiseFrame) encode(h *encoderHelper) {
-	h.WriteToken(jsontext.String("frame_type"))
-	h.WriteToken(jsontext.String("push_promise"))
-}
-
 // A CancelPushFrame is a CANCEL_PUSH frame
 type CancelPushFrame struct{}
 
-func (f *CancelPushFrame) encode(h *encoderHelper) {
-	h.WriteToken(jsontext.String("frame_type"))
-	h.WriteToken(jsontext.String("cancel_push"))
-}
-
 // A MaxPushIDFrame is a MAX_PUSH_ID frame
 type MaxPushIDFrame struct{}
-
-func (f *MaxPushIDFrame) encode(h *encoderHelper) {
-	h.WriteToken(jsontext.String("frame_type"))
-	h.WriteToken(jsontext.String("max_push_id"))
-}
 
 // A PriorityUpdateFrame is a PRIORITY_UPDATE frame for a request stream.
 type PriorityUpdateFrame struct {
@@ -215,7 +202,7 @@ type UnknownFrame struct {
 	Type uint64
 }
 
-func (f *UnknownFrame) encode(h *encoderHelper) {
+func (f UnknownFrame) encode(h *encoderHelper) {
 	h.WriteToken(jsontext.String("frame_type"))
 	h.WriteToken(jsontext.String("unknown"))
 	h.WriteToken(jsontext.String("frame_type_value"))
