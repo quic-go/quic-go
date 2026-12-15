@@ -2574,9 +2574,9 @@ func (c *Conn) applyTransportParameters() {
 	params := c.peerParams.Load()
 	// Our local idle timeout will always be > 0.
 	c.idleTimeout = c.config.MaxIdleTimeout
-	// If the peer advertised an idle timeout, take the minimum of the values.
+	// A peer that advertises a zero idle timeout leaves the local timeout unchanged (RFC 9000, Section 10.1).
 	if params.MaxIdleTimeout > 0 {
-		c.idleTimeout = min(c.idleTimeout, params.MaxIdleTimeout)
+		c.idleTimeout = min(c.idleTimeout, max(params.MaxIdleTimeout, protocol.MinRemoteIdleTimeout))
 	}
 	c.keepAliveInterval = min(c.config.KeepAlivePeriod, c.idleTimeout/2)
 	c.streamsMap.HandleTransportParameters(params)

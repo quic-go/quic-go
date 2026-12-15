@@ -2185,6 +2185,15 @@ func TestConnectionPacingAndSendQueue(t *testing.T) {
 }
 
 func TestConnectionIdleTimeout(t *testing.T) {
+	t.Run("peer timeout below minimum", func(t *testing.T) {
+		testConnectionIdleTimeout(t, 500*time.Millisecond, protocol.MinRemoteIdleTimeout)
+	})
+	t.Run("peer timeout disabled", func(t *testing.T) {
+		testConnectionIdleTimeout(t, 0, time.Minute)
+	})
+}
+
+func testConnectionIdleTimeout(t *testing.T, peerTimeout, expectedTimeout time.Duration) {
 	synctest.Test(t, func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		sph := mockackhandler.NewMockSentPacketHandler(mockCtrl)
@@ -2197,9 +2206,8 @@ func TestConnectionIdleTimeout(t *testing.T) {
 			connectionOptRTT(time.Millisecond),
 		)
 		// the idle timeout is set when the transport parameters are received
-		const idleTimeout = 500 * time.Millisecond
 		require.NoError(t, tc.conn.handleTransportParameters(&wire.TransportParameters{
-			MaxIdleTimeout:            idleTimeout,
+			MaxIdleTimeout:            peerTimeout,
 			InitialSourceConnectionID: protocol.ZeroLengthConnectionID,
 		}))
 
@@ -2229,7 +2237,7 @@ func TestConnectionIdleTimeout(t *testing.T) {
 		case err := <-errChan:
 			require.ErrorIs(t, err, &IdleTimeoutError{})
 			require.NotZero(t, lastSendTime)
-			require.Equal(t, idleTimeout, monotime.Since(lastSendTime))
+			require.Equal(t, expectedTimeout, monotime.Since(lastSendTime))
 		case <-time.After(time.Hour):
 			t.Fatal("should have timed out")
 		}
@@ -2250,21 +2258,21 @@ func testConnectionKeepAlive(t *testing.T, enable, expectKeepAlive bool) {
 	synctest.Test(t, func(t *testing.T) {
 		var keepAlivePeriod time.Duration
 		if enable {
-			keepAlivePeriod = time.Second
+			keepAlivePeriod = time.Minute
 		}
 
 		mockCtrl := gomock.NewController(t)
 		unpacker := NewMockUnpacker(mockCtrl)
 		tc := newServerTestConnection(t,
 			mockCtrl,
-			&Config{MaxIdleTimeout: time.Second, KeepAlivePeriod: keepAlivePeriod},
+			&Config{MaxIdleTimeout: time.Minute, KeepAlivePeriod: keepAlivePeriod},
 			false,
 			connectionOptUnpacker(unpacker),
 			connectionOptHandshakeConfirmed(),
 			connectionOptRTT(time.Millisecond),
 		)
 		// the idle timeout is set when the transport parameters are received
-		const idleTimeout = 50 * time.Millisecond
+		const idleTimeout = 10 * time.Second
 		require.NoError(t, tc.conn.handleTransportParameters(&wire.TransportParameters{
 			MaxIdleTimeout:            idleTimeout,
 			InitialSourceConnectionID: protocol.ZeroLengthConnectionID,

@@ -253,6 +253,18 @@ func TestTransportParameterSetsDefaultValuesWhenNotSent(t *testing.T) {
 	require.NoError(t, p.Unmarshal(data, protocol.PerspectiveServer))
 	require.EqualValues(t, protocol.DefaultAckDelayExponent, p.AckDelayExponent)
 	require.EqualValues(t, protocol.DefaultActiveConnectionIDLimit, p.ActiveConnectionIDLimit)
+	require.Equal(t, protocol.ByteCount(65527), p.MaxUDPPayloadSize)
+}
+
+func TestTransportParameterMaxIdleTimeout(t *testing.T) {
+	for _, ms := range []uint64{0, 500, quicvarint.Max} {
+		b := quicvarint.Append(nil, uint64(maxIdleTimeoutParameterID))
+		b = quicvarint.Append(b, uint64(quicvarint.Len(ms)))
+		b = quicvarint.Append(b, ms)
+		var p TransportParameters
+		require.NoError(t, p.Unmarshal(appendInitialSourceConnectionID(b), protocol.PerspectiveClient))
+		require.Equal(t, min(int64(ms), time.Duration(math.MaxInt64).Milliseconds()), p.MaxIdleTimeout.Milliseconds())
+	}
 }
 
 func TestTransportParameterErrors(t *testing.T) {

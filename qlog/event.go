@@ -837,10 +837,8 @@ func (e ParametersSet) Encode(enc *jsontext.Encoder, _ time.Time) error {
 	}
 	h.WriteToken(jsontext.String("ack_delay_exponent"))
 	h.WriteToken(jsontext.Uint(uint64(e.AckDelayExponent)))
-	if e.MaxAckDelay != 0 {
-		h.WriteToken(jsontext.String("max_ack_delay"))
-		h.WriteToken(jsontext.Uint(uint64(e.MaxAckDelay.Milliseconds())))
-	}
+	h.WriteToken(jsontext.String("max_ack_delay"))
+	h.WriteToken(jsontext.Uint(uint64(e.MaxAckDelay.Milliseconds())))
 	if e.ActiveConnectionIDLimit != 0 {
 		h.WriteToken(jsontext.String("active_connection_id_limit"))
 		h.WriteToken(jsontext.Uint(e.ActiveConnectionIDLimit))
