@@ -460,12 +460,13 @@ func encodeConnectionCloseFrame(enc *jsontext.Encoder, f *ConnectionCloseFrame) 
 		h.WriteToken(jsontext.String("reason_bytes"))
 		h.WriteToken(jsontext.String(hex.EncodeToString([]byte(f.ReasonPhrase))))
 	}
-	// A frame type of 0 means that the frame type is unknown.
-	if !f.IsApplicationError && f.FrameType != 0 {
+	if !f.IsApplicationError {
 		h.WriteToken(jsontext.String("trigger_frame_type"))
-		if name := frameTypeName(wire.FrameType(f.FrameType)); name != "" {
+		if name := triggerFrameTypeName(wire.FrameType(f.FrameType)); name != "" {
 			h.WriteToken(jsontext.String(name))
 		} else {
+			h.WriteToken(jsontext.String("unknown"))
+			h.WriteToken(jsontext.String("trigger_frame_type_value"))
 			h.WriteToken(jsontext.Uint(f.FrameType))
 		}
 	}
@@ -473,13 +474,15 @@ func encodeConnectionCloseFrame(enc *jsontext.Encoder, f *ConnectionCloseFrame) 
 	return h.err
 }
 
-func frameTypeName(t wire.FrameType) string {
+func triggerFrameTypeName(t wire.FrameType) string {
 	if t.IsStreamFrameType() {
 		return "stream"
 	}
 	switch t {
-	case wire.FrameTypePadding:
-		return "padding"
+	case 0:
+		// In CONNECTION_CLOSE, 0 means the triggering frame type is unknown
+		// (RFC 9000, Section 19.19). Don't log it as PADDING.
+		return ""
 	case wire.FrameTypePing:
 		return "ping"
 	case wire.FrameTypeAck, wire.FrameTypeAckECN:
