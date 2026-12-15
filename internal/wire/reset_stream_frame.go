@@ -14,6 +14,9 @@ type ResetStreamFrame struct {
 	ErrorCode    qerr.StreamErrorCode
 	FinalSize    protocol.ByteCount
 	ReliableSize protocol.ByteCount
+
+	// A received RESET_STREAM_AT can explicitly carry a Reliable Size of 0.
+	hasZeroReliableSize bool
 }
 
 func parseResetStreamFrame(b []byte, isResetStreamAt bool, _ protocol.Version) (*ResetStreamFrame, int, error) {
@@ -47,23 +50,29 @@ func parseResetStreamFrame(b []byte, isResetStreamAt bool, _ protocol.Version) (
 	}
 
 	return &ResetStreamFrame{
-		StreamID:     protocol.StreamID(streamID),
-		ErrorCode:    qerr.StreamErrorCode(errorCode),
-		FinalSize:    protocol.ByteCount(finalSize),
-		ReliableSize: protocol.ByteCount(reliableSize),
+		StreamID:            protocol.StreamID(streamID),
+		ErrorCode:           qerr.StreamErrorCode(errorCode),
+		FinalSize:           protocol.ByteCount(finalSize),
+		ReliableSize:        protocol.ByteCount(reliableSize),
+		hasZeroReliableSize: isResetStreamAt && reliableSize == 0,
 	}, startLen - len(b), nil
 }
 
+// IsResetStreamAt reports whether the frame carries a Reliable Size field.
+func (f *ResetStreamFrame) IsResetStreamAt() bool {
+	return f.ReliableSize > 0 || f.hasZeroReliableSize
+}
+
 func (f *ResetStreamFrame) Append(b []byte, _ protocol.Version) ([]byte, error) {
-	if f.ReliableSize == 0 {
-		b = quicvarint.Append(b, uint64(FrameTypeResetStream))
-	} else {
+	if f.IsResetStreamAt() {
 		b = quicvarint.Append(b, uint64(FrameTypeResetStreamAt))
+	} else {
+		b = quicvarint.Append(b, uint64(FrameTypeResetStream))
 	}
 	b = quicvarint.Append(b, uint64(f.StreamID))
 	b = quicvarint.Append(b, uint64(f.ErrorCode))
 	b = quicvarint.Append(b, uint64(f.FinalSize))
-	if f.ReliableSize > 0 {
+	if f.IsResetStreamAt() {
 		b = quicvarint.Append(b, uint64(f.ReliableSize))
 	}
 	return b, nil
@@ -72,7 +81,7 @@ func (f *ResetStreamFrame) Append(b []byte, _ protocol.Version) ([]byte, error) 
 // Length of a written frame
 func (f *ResetStreamFrame) Length(protocol.Version) protocol.ByteCount {
 	size := 1 // the frame type for both RESET_STREAM and RESET_STREAM_AT fits into 1 byte
-	if f.ReliableSize > 0 {
+	if f.IsResetStreamAt() {
 		size += quicvarint.Len(uint64(f.ReliableSize))
 	}
 	return protocol.ByteCount(size + quicvarint.Len(uint64(f.StreamID)) + quicvarint.Len(uint64(f.ErrorCode)) + quicvarint.Len(uint64(f.FinalSize)))

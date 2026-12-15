@@ -39,7 +39,7 @@ type (
 	PathResponseFrame = wire.PathResponseFrame
 	// A PingFrame is a PING frame.
 	PingFrame = wire.PingFrame
-	// A ResetStreamFrame is a RESET_STREAM frame.
+	// A ResetStreamFrame is a RESET_STREAM or RESET_STREAM_AT frame.
 	ResetStreamFrame = wire.ResetStreamFrame
 	// A RetireConnectionIDFrame is a RETIRE_CONNECTION_ID frame.
 	RetireConnectionIDFrame = wire.RetireConnectionIDFrame
@@ -225,7 +225,7 @@ func encodeResetStreamFrame(enc *jsontext.Encoder, f *ResetStreamFrame) error {
 	h := encoderHelper{enc: enc}
 	h.WriteToken(jsontext.BeginObject)
 	h.WriteToken(jsontext.String("frame_type"))
-	if f.ReliableSize > 0 {
+	if f.IsResetStreamAt() {
 		h.WriteToken(jsontext.String("reset_stream_at"))
 	} else {
 		h.WriteToken(jsontext.String("reset_stream"))
@@ -236,7 +236,7 @@ func encodeResetStreamFrame(enc *jsontext.Encoder, f *ResetStreamFrame) error {
 	h.WriteToken(jsontext.Int(int64(f.ErrorCode)))
 	h.WriteToken(jsontext.String("final_size"))
 	h.WriteToken(jsontext.Int(int64(f.FinalSize)))
-	if f.ReliableSize > 0 {
+	if f.IsResetStreamAt() {
 		h.WriteToken(jsontext.String("reliable_size"))
 		h.WriteToken(jsontext.Int(int64(f.ReliableSize)))
 	}

@@ -135,6 +135,13 @@ func TestResetStreamAtFrame(t *testing.T) {
 	)
 }
 
+func TestResetStreamAtFrameZeroReliableSize(t *testing.T) {
+	// only the parser can create a RESET_STREAM_AT frame with a Reliable Size of 0
+	f, _, err := wire.NewFrameParser(false, true, false).ParseLessCommonFrame(wire.FrameTypeResetStreamAt, []byte{1, 42, 10, 0}, protocol.Version1)
+	require.NoError(t, err)
+	check(t, f, `{"frame_type": "reset_stream_at", "stream_id": 1, "error_code": 42, "final_size": 10, "reliable_size": 0}`)
+}
+
 func TestAckFrequencyFrame(t *testing.T) {
 	check(t,
 		&AckFrequencyFrame{

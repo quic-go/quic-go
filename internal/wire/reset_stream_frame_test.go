@@ -35,6 +35,18 @@ func TestParseResetStreamAt(t *testing.T) {
 	require.Equal(t, len(data), l)
 }
 
+func TestResetStreamAtZeroReliableSize(t *testing.T) {
+	b := []byte{byte(FrameTypeResetStreamAt), 1, 42, 10, 0}
+	frame, n, err := parseResetStreamFrame(b[1:], true, protocol.Version1)
+	require.NoError(t, err)
+	require.Equal(t, len(b)-1, n)
+
+	data, err := frame.Append(nil, protocol.Version1)
+	require.NoError(t, err)
+	require.Equal(t, b, data)
+	require.Len(t, data, int(frame.Length(protocol.Version1)))
+}
+
 func TestParseResetStreamAtSizeTooLarge(t *testing.T) {
 	data := encodeVarInt(0xabcdef12)             // stream ID
 	data = append(data, encodeVarInt(0x2468)...) // error code
