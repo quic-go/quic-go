@@ -399,7 +399,7 @@ func (h *sentPacketHandler) qlogMetricsUpdated() {
 		h.lastMetrics.BytesInFlight = metricsUpdatedEvent.BytesInFlight
 		updated = true
 	}
-	packetsInFlight := h.hist.NumOutstanding()
+	packetsInFlight := h.hist.PacketsInFlight()
 	if h.lastMetrics.PacketsInFlight != packetsInFlight {
 		metricsUpdatedEvent.PacketsInFlight = packetsInFlight
 		h.lastMetrics.PacketsInFlight = metricsUpdatedEvent.PacketsInFlight
@@ -812,8 +812,8 @@ func (h *sentPacketHandler) setLossDetectionTimer(now monotime.Time) {
 }
 
 func (h *sentPacketHandler) lossDetectionTime(now monotime.Time) alarmTimer {
-	// cancel the alarm if no packets are outstanding
-	if h.peerCompletedAddressValidation && !h.hist.HasOutstandingPackets() && !h.hist.HasOutstandingPathProbes() {
+	// cancel the alarm if no packets are in flight and there are no path probes
+	if h.peerCompletedAddressValidation && h.hist.PacketsInFlight() == 0 && !h.hist.HasOutstandingPathProbes() {
 		return alarmTimer{}
 	}
 

@@ -15,7 +15,8 @@ type sentPacketHistory struct {
 	pathProbePackets []packetWithPacketNumber
 	skippedPackets   []protocol.PacketNumber
 
-	numOutstanding int
+	// MTU probes count as in flight, even though they do not arm the PTO.
+	packetsInFlight int
 
 	firstPacketNumber   protocol.PacketNumber
 	highestPacketNumber protocol.PacketNumber
@@ -55,8 +56,8 @@ func (h *sentPacketHistory) SkippedPacket(pn protocol.PacketNumber) {
 func (h *sentPacketHistory) SentPacket(pn protocol.PacketNumber, p *packet) {
 	h.checkPacketNumberUse(pn)
 	h.packets = append(h.packets, p)
-	if p.Outstanding() {
-		h.numOutstanding++
+	if p.IsAckEliciting() {
+		h.packetsInFlight++
 	}
 }
 
@@ -94,7 +95,7 @@ func (h *sentPacketHistory) PathProbes() iter.Seq2[protocol.PacketNumber, *packe
 
 // FirstOutstanding returns the first outstanding packet in the given packet number space.
 func (h *sentPacketHistory) FirstOutstanding(space protocol.PacketNumberSpace) (protocol.PacketNumber, *packet) {
-	if !h.HasOutstandingPackets() {
+	if h.packetsInFlight == 0 {
 		return protocol.InvalidPacketNumber, nil
 	}
 	for i, p := range h.packets {
@@ -127,8 +128,8 @@ func (h *sentPacketHistory) Len() int {
 	return len(h.packets)
 }
 
-func (h *sentPacketHistory) NumOutstanding() int {
-	return h.numOutstanding
+func (h *sentPacketHistory) PacketsInFlight() int {
+	return h.packetsInFlight
 }
 
 // Remove removes a packet from the sent packet history.
@@ -139,10 +140,10 @@ func (h *sentPacketHistory) Remove(pn protocol.PacketNumber) error {
 		return fmt.Errorf("packet %d not found in sent packet history", pn)
 	}
 	p := h.packets[idx]
-	if p.Outstanding() {
-		h.numOutstanding--
-		if h.numOutstanding < 0 {
-			panic("negative number of outstanding packets")
+	if p.IsAckEliciting() {
+		h.packetsInFlight--
+		if h.packetsInFlight < 0 {
+			panic("negative number of packets in flight")
 		}
 	}
 	h.packets[idx] = nil
@@ -200,10 +201,6 @@ func (h *sentPacketHistory) getIndex(p protocol.PacketNumber) (int, bool) {
 	return index, true
 }
 
-func (h *sentPacketHistory) HasOutstandingPackets() bool {
-	return h.numOutstanding > 0
-}
-
 func (h *sentPacketHistory) FirstPacketNumber() protocol.PacketNumber {
 	return h.firstPacketNumber
 }
@@ -231,10 +228,10 @@ func (h *sentPacketHistory) DeclareLost(pn protocol.PacketNumber) {
 		return
 	}
 	p := h.packets[idx]
-	if p.Outstanding() {
-		h.numOutstanding--
-		if h.numOutstanding < 0 {
-			panic("negative number of outstanding packets")
+	if p.IsAckEliciting() {
+		h.packetsInFlight--
+		if h.packetsInFlight < 0 {
+			panic("negative number of packets in flight")
 		}
 	}
 	h.packets[idx] = nil

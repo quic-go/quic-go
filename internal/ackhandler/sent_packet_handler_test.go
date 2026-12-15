@@ -710,6 +710,42 @@ func TestSentPacketHandlerDelayBasedLossDetection(t *testing.T) {
 	}
 }
 
+func TestSentPacketHandlerMTUProbeLossTimer(t *testing.T) {
+	var eventRecorder events.Recorder
+	sph := NewSentPacketHandler(0, 1200, utils.NewRTTStats(), &utils.ConnectionStats{}, true, false, nil, protocol.PerspectiveClient, &eventRecorder, utils.DefaultLogger)
+	now := monotime.Now()
+	sph.DropPackets(protocol.EncryptionInitial, now)
+	sph.DropPackets(protocol.EncryptionHandshake, now)
+
+	var packets packetTracker
+	probe := sph.PopPacketNumber(protocol.PacketNumberSpaceAppData)
+	sph.SentPacket(now, probe, protocol.InvalidPacketNumber, nil, []Frame{packets.NewPingFrame(probe)}, protocol.Encryption1RTT, protocol.ECNNon, 1300, true, false)
+	// An MTU probe alone doesn't arm the PTO.
+	require.Zero(t, sph.GetLossDetectionTimeout())
+
+	pn := sph.PopPacketNumber(protocol.PacketNumberSpaceAppData)
+	sph.SentPacket(now, pn, protocol.InvalidPacketNumber, nil, []Frame{packets.NewPingFrame(pn)}, protocol.Encryption1RTT, protocol.ECNNon, 1200, false, false)
+	const rtt = 100 * time.Millisecond
+	_, err := sph.ReceivedAck(&wire.AckFrame{AckRanges: ackRanges(pn)}, protocol.Encryption1RTT, now.Add(rtt))
+	require.NoError(t, err)
+
+	// Only the MTU probe remains in flight. It can now be declared lost by the time threshold.
+	timeout := sph.GetLossDetectionTimeout()
+	require.Equal(t, now.Add(9*rtt/8), timeout)
+	metrics := eventRecorder.Events(qlog.MetricsUpdated{})
+	last := metrics[len(metrics)-1].(qlog.MetricsUpdated)
+	require.Equal(t, 1, last.PacketsInFlight)
+	require.Equal(t, 1300, last.BytesInFlight)
+
+	require.NoError(t, sph.OnLossDetectionTimeout(timeout))
+	require.Equal(t, []protocol.PacketNumber{probe}, packets.Lost)
+	require.Zero(t, sph.GetLossDetectionTimeout())
+	metrics = eventRecorder.Events(qlog.MetricsUpdated{})
+	last = metrics[len(metrics)-1].(qlog.MetricsUpdated)
+	require.Zero(t, last.PacketsInFlight)
+	require.Zero(t, last.BytesInFlight)
+}
+
 func TestSentPacketHandlerPacketBasedLossDetection(t *testing.T) {
 	for _, encLevel := range []protocol.EncryptionLevel{
 		protocol.EncryptionInitial,

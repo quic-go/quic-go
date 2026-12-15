@@ -34,13 +34,13 @@ func TestSentPacketHistoryPacketTracking(t *testing.T) {
 func testSentPacketHistoryPacketTracking(t *testing.T, firstPacketAckEliciting bool) {
 	hist := newSentPacketHistory()
 
-	require.False(t, hist.HasOutstandingPackets())
+	require.Zero(t, hist.PacketsInFlight())
 	if firstPacketAckEliciting {
 		hist.SentPacket(0, ackElicitingPacket())
-		require.True(t, hist.HasOutstandingPackets())
+		require.Equal(t, 1, hist.PacketsInFlight())
 	} else {
 		hist.SentPacket(0, &packet{})
-		require.False(t, hist.HasOutstandingPackets())
+		require.Zero(t, hist.PacketsInFlight())
 	}
 	hist.SentPacket(1, ackElicitingPacket())
 	hist.SentPacket(2, ackElicitingPacket())
@@ -48,21 +48,21 @@ func testSentPacketHistoryPacketTracking(t *testing.T, firstPacketAckEliciting b
 	require.Empty(t, slices.Collect(hist.SkippedPackets()))
 	require.Equal(t, 3, hist.Len())
 	if firstPacketAckEliciting {
-		require.Equal(t, 3, hist.NumOutstanding())
+		require.Equal(t, 3, hist.PacketsInFlight())
 	} else {
-		require.Equal(t, 2, hist.NumOutstanding())
+		require.Equal(t, 2, hist.PacketsInFlight())
 	}
 
-	// non-ack-eliciting packets are saved, but don't count as outstanding
+	// non-ack-eliciting packets are saved, but don't count as in flight
 	hist.SentPacket(3, &packet{})
 	hist.SentPacket(4, ackElicitingPacket())
 	hist.SentPacket(5, &packet{})
 	hist.SentPacket(6, ackElicitingPacket())
 	require.Equal(t, []protocol.PacketNumber{0, 1, 2, 3, 4, 5, 6}, hist.getPacketNumbers())
 	if firstPacketAckEliciting {
-		require.Equal(t, 5, hist.NumOutstanding())
+		require.Equal(t, 5, hist.PacketsInFlight())
 	} else {
-		require.Equal(t, 4, hist.NumOutstanding())
+		require.Equal(t, 4, hist.PacketsInFlight())
 	}
 
 	// handle skipped packet numbers
@@ -75,9 +75,9 @@ func testSentPacketHistoryPacketTracking(t *testing.T, firstPacketAckEliciting b
 	require.Equal(t, []protocol.PacketNumber{7, 10}, slices.Collect(hist.SkippedPackets()))
 	require.Equal(t, 12, hist.Len())
 	if firstPacketAckEliciting {
-		require.Equal(t, 7, hist.NumOutstanding())
+		require.Equal(t, 7, hist.PacketsInFlight())
 	} else {
-		require.Equal(t, 6, hist.NumOutstanding())
+		require.Equal(t, 6, hist.PacketsInFlight())
 	}
 }
 
@@ -140,7 +140,7 @@ func TestSentPacketHistoryRemovePackets(t *testing.T) {
 	require.NoError(t, hist.Remove(11))
 	require.Empty(t, hist.getPacketNumbers())
 	require.Len(t, slices.Collect(hist.SkippedPackets()), 4)
-	require.False(t, hist.HasOutstandingPackets())
+	require.Zero(t, hist.PacketsInFlight())
 }
 
 func TestSentPacketHistoryFirstOutstandingPacket(t *testing.T) {
@@ -167,7 +167,7 @@ func TestSentPacketHistoryFirstOutstandingPacket(t *testing.T) {
 	require.Equal(t, protocol.PacketNumber(3), pn)
 	require.NotNil(t, p)
 
-	// Path MTU packets are not regarded as outstanding
+	// MTU probes count as in flight, but are skipped when selecting a PTO probe.
 	hist = newSentPacketHistory()
 	hist.SentPacket(2, ackElicitingPacket())
 	hist.SkippedPacket(3)
@@ -177,6 +177,12 @@ func TestSentPacketHistoryFirstOutstandingPacket(t *testing.T) {
 	pn, p = hist.FirstOutstanding(protocol.PacketNumberSpaceAppData)
 	require.NotNil(t, p)
 	require.Equal(t, protocol.PacketNumber(2), pn)
+	require.NoError(t, hist.Remove(2))
+	require.Equal(t, 1, hist.PacketsInFlight())
+	_, p = hist.FirstOutstanding(protocol.PacketNumberSpaceAppData)
+	require.Nil(t, p)
+	require.NoError(t, hist.Remove(4))
+	require.Zero(t, hist.PacketsInFlight())
 }
 
 func TestSentPacketHistoryIterating(t *testing.T) {
@@ -271,7 +277,7 @@ func TestSentPacketHistoryPathProbes(t *testing.T) {
 	require.NoError(t, hist.Remove(3))
 	require.Equal(t, []protocol.PacketNumber{4, 5}, getPacketsInHistory(t))
 	require.Equal(t, []protocol.PacketNumber{2, 5}, getPacketsInPathProbeHistory(t))
-	require.True(t, hist.HasOutstandingPackets())
+	require.Equal(t, 1, hist.PacketsInFlight())
 	require.True(t, hist.HasOutstandingPathProbes())
 	pn, p := hist.FirstOutstanding(protocol.PacketNumberSpaceAppData)
 	require.Equal(t, protocol.PacketNumber(4), pn)
@@ -291,7 +297,7 @@ func TestSentPacketHistoryPathProbes(t *testing.T) {
 	hist.RemovePathProbe(5)
 	require.Equal(t, []protocol.PacketNumber{4, 5}, getPacketsInHistory(t))
 	require.Empty(t, getPacketsInPathProbeHistory(t))
-	require.True(t, hist.HasOutstandingPackets())
+	require.Equal(t, 1, hist.PacketsInFlight())
 	require.False(t, hist.HasOutstandingPathProbes())
 	pn, p = hist.FirstOutstandingPathProbe()
 	require.Equal(t, protocol.InvalidPacketNumber, pn)
@@ -300,21 +306,21 @@ func TestSentPacketHistoryPathProbes(t *testing.T) {
 	require.NoError(t, hist.Remove(4))
 	require.NoError(t, hist.Remove(5))
 	require.Empty(t, getPacketsInHistory(t))
-	require.False(t, hist.HasOutstandingPackets())
+	require.Zero(t, hist.PacketsInFlight())
 	pn, p = hist.FirstOutstanding(protocol.PacketNumberSpaceAppData)
 	require.Equal(t, protocol.InvalidPacketNumber, pn)
 	require.Nil(t, p)
 
 	// path probe packets are considered outstanding
 	hist.SentPathProbePacket(6, ackElicitingPacket())
-	require.False(t, hist.HasOutstandingPackets())
+	require.Zero(t, hist.PacketsInFlight())
 	require.True(t, hist.HasOutstandingPathProbes())
 	pn, p = hist.FirstOutstandingPathProbe()
 	require.NotNil(t, p)
 	require.Equal(t, protocol.PacketNumber(6), pn)
 
 	hist.RemovePathProbe(6)
-	require.False(t, hist.HasOutstandingPackets())
+	require.Zero(t, hist.PacketsInFlight())
 	pn, p = hist.FirstOutstanding(protocol.PacketNumberSpaceAppData)
 	require.Equal(t, protocol.InvalidPacketNumber, pn)
 	require.Nil(t, p)
