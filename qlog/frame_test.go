@@ -411,7 +411,7 @@ func TestConnectionCloseFrame(t *testing.T) {
 			}`,
 		},
 		{
-			name: "unknown transport error code",
+			name: "unknown transport error code and frame type",
 			frame: &ConnectionCloseFrame{
 				ErrorCode: 0x42,
 				FrameType: 0x42,
@@ -422,7 +422,8 @@ func TestConnectionCloseFrame(t *testing.T) {
 				"error": "unknown",
 				"error_code": 66,
 				"reason": "",
-				"trigger_frame_type": 66
+				"trigger_frame_type": "unknown",
+				"trigger_frame_type_value": 66
 			}`,
 		},
 		{
@@ -449,7 +450,9 @@ func TestConnectionCloseFrame(t *testing.T) {
 				"frame_type": "connection_close",
 				"error_space": "transport",
 				"error": "protocol_violation",
-				"reason_bytes": "666f6fff626172"
+				"reason_bytes": "666f6fff626172",
+				"trigger_frame_type": "unknown",
+				"trigger_frame_type_value": 0
 			}`,
 		},
 	}
