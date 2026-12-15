@@ -344,6 +344,7 @@ func TestServerTransportParametersWithoutStatelessResetToken(t *testing.T) {
 		"initial_source_connection_id": "",
 		"disable_active_migration": false,
 		"ack_delay_exponent": 0,
+		"max_ack_delay": 0,
 		"active_connection_id_limit": 7,
 		"max_datagram_frame_size": 0
 	}`, ev)
@@ -364,6 +365,7 @@ func TestTransportParametersWithoutRetrySourceConnectionID(t *testing.T) {
 		"stateless_reset_token": "112233445566778899aabbccddeeff00",
 		"disable_active_migration": false,
 		"ack_delay_exponent": 0,
+		"max_ack_delay": 0,
 		"max_datagram_frame_size": 0
 	}`, ev)
 }
@@ -413,6 +415,7 @@ func testTransportParametersWithPreferredAddress(t *testing.T, hasIPv4, hasIPv6 
 		"initial_source_connection_id": "",
 		"disable_active_migration": false,
 		"ack_delay_exponent": 0,
+		"max_ack_delay": 0,
 		"max_datagram_frame_size": 0,
 		"preferred_address": {
 			%s
@@ -436,6 +439,7 @@ func TestTransportParametersWithDatagramExtension(t *testing.T) {
 		"initial_source_connection_id": "",
 		"disable_active_migration": false,
 		"ack_delay_exponent": 0,
+		"max_ack_delay": 0,
 		"max_datagram_frame_size": 1337
 	}`, ev)
 }
@@ -456,6 +460,7 @@ func TestReceivedTransportParameters(t *testing.T) {
 		"initial_source_connection_id": "",
 		"disable_active_migration": false,
 		"ack_delay_exponent": 0,
+		"max_ack_delay": 0,
 		"max_datagram_frame_size": 0,
 		"version_information": {
 			"chosen_version": {"value": "6b3343cf", "name": "v2"},
