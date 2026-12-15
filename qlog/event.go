@@ -773,6 +773,12 @@ func (e KeyDiscarded) Encode(enc *jsontext.Encoder, _ time.Time) error {
 	return h.err
 }
 
+// VersionInformationParameter is the version_information transport parameter (RFC 9368).
+type VersionInformationParameter struct {
+	ChosenVersion     Version
+	AvailableVersions []Version
+}
+
 type ParametersSet struct {
 	Initiator                       Initiator
 	SentBy                          protocol.Perspective
@@ -794,6 +800,7 @@ type ParametersSet struct {
 	InitialMaxStreamsUni            int64
 	PreferredAddress                *PreferredAddress
 	MaxDatagramFrameSize            protocol.ByteCount
+	VersionInformation              *VersionInformationParameter
 	EnableResetStreamAt             bool
 }
 
@@ -871,6 +878,19 @@ func (e ParametersSet) Encode(enc *jsontext.Encoder, _ time.Time) error {
 	if e.MaxDatagramFrameSize != protocol.InvalidByteCount {
 		h.WriteToken(jsontext.String("max_datagram_frame_size"))
 		h.WriteToken(jsontext.Int(int64(e.MaxDatagramFrameSize)))
+	}
+	if vi := e.VersionInformation; vi != nil {
+		h.WriteToken(jsontext.String("version_information"))
+		h.WriteToken(jsontext.BeginObject)
+		h.WriteToken(jsontext.String("chosen_version"))
+		if err := version(vi.ChosenVersion).Encode(enc); err != nil {
+			return err
+		}
+		h.WriteToken(jsontext.String("available_versions"))
+		if err := versions(vi.AvailableVersions).encode(enc); err != nil {
+			return err
+		}
+		h.WriteToken(jsontext.EndObject)
 	}
 	if e.EnableResetStreamAt {
 		h.WriteToken(jsontext.String("reset_stream_at"))

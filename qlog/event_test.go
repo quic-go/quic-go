@@ -298,6 +298,7 @@ func TestSentTransportParameters(t *testing.T) {
 		InitialMaxStreamsBidi:           10,
 		InitialMaxStreamsUni:            20,
 		MaxDatagramFrameSize:            protocol.InvalidByteCount,
+		VersionInformation:              &VersionInformationParameter{ChosenVersion: protocol.Version1},
 		EnableResetStreamAt:             true,
 	})
 
@@ -320,6 +321,10 @@ func TestSentTransportParameters(t *testing.T) {
 		"initial_max_stream_data_uni": 3000,
 		"initial_max_streams_bidi": 10,
 		"initial_max_streams_uni": 20,
+		"version_information": {
+			"chosen_version": {"value": "00000001", "name": "v1"},
+			"available_versions": []
+		},
 		"reset_stream_at": true
 	}`, ev)
 }
@@ -439,6 +444,10 @@ func TestReceivedTransportParameters(t *testing.T) {
 	name, ev := testEventEncoding(t, &ParametersSet{
 		Initiator: InitiatorRemote,
 		SentBy:    protocol.PerspectiveClient,
+		VersionInformation: &VersionInformationParameter{
+			ChosenVersion:     protocol.Version2,
+			AvailableVersions: []Version{protocol.Version1, protocol.Version2},
+		},
 	})
 
 	require.Equal(t, "quic:parameters_set", name)
@@ -447,7 +456,11 @@ func TestReceivedTransportParameters(t *testing.T) {
 		"initial_source_connection_id": "",
 		"disable_active_migration": false,
 		"ack_delay_exponent": 0,
-		"max_datagram_frame_size": 0
+		"max_datagram_frame_size": 0,
+		"version_information": {
+			"chosen_version": {"value": "6b3343cf", "name": "v2"},
+			"available_versions": [{"value": "00000001", "name": "v1"}, {"value": "6b3343cf", "name": "v2"}]
+		}
 	}`, ev)
 }
 

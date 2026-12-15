@@ -1208,6 +1208,10 @@ func TestConnectionTransportParameters(t *testing.T) {
 		InitialSourceConnectionID:       protocol.ZeroLengthConnectionID,
 		MaxBidiStreamNum:                1,
 		MaxUniStreamNum:                 1,
+		VersionInformation: wire.VersionInformation{
+			ChosenVersion:     protocol.Version1,
+			AvailableVersions: []protocol.Version{protocol.Version1},
+		},
 	}
 	require.NoError(t, tc.conn.handleTransportParameters(params))
 	require.Equal(t, protocol.ByteCount(1337), connFC.SendWindowSize())
@@ -1231,6 +1235,10 @@ func TestConnectionTransportParameters(t *testing.T) {
 				InitialSourceConnectionID:       protocol.ZeroLengthConnectionID,
 				InitialMaxStreamsBidi:           1,
 				InitialMaxStreamsUni:            1,
+				VersionInformation: &qlog.VersionInformationParameter{
+					ChosenVersion:     protocol.Version1,
+					AvailableVersions: []protocol.Version{protocol.Version1},
+				},
 			},
 		},
 		eventRecorder.Events(qlog.ParametersSet{}),
