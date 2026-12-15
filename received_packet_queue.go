@@ -4,8 +4,12 @@ import (
 	"sync"
 
 	"github.com/quic-go/quic-go/internal/protocol"
+	"github.com/quic-go/quic-go/internal/udp"
 	"github.com/quic-go/quic-go/internal/utils/ringbuffer"
 )
+
+// maxConnUnprocessedPackets is the maximum number of packets stored in each connection that are not yet processed.
+const maxConnUnprocessedPackets = udp.DesiredBufferSize / protocol.MaxPacketBufferSize
 
 // A sidePacket is a packet received on a Transport other than the one of the active path.
 type sidePacket struct {
@@ -39,14 +43,14 @@ func (q *receivedPacketQueue) Push(p receivedPacket, source *pathReceiver) bool 
 	defer q.mx.Unlock()
 
 	if source == q.active {
-		if q.main.Len() >= protocol.MaxConnUnprocessedPackets {
+		if q.main.Len() >= maxConnUnprocessedPackets {
 			return false
 		}
 		q.main.PushBack(p)
 		return true
 	}
 
-	if q.side.Len() >= protocol.MaxConnUnprocessedPackets {
+	if q.side.Len() >= maxConnUnprocessedPackets {
 		return false
 	}
 	q.side.PushBack(sidePacket{receivedPacket: p, source: source})

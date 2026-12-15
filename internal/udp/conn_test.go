@@ -93,8 +93,8 @@ func TestWrapPacketConn(t *testing.T) {
 	pc := &packetConn{PacketConn: newUDPConnLocalhost(t)}
 	conn, err := Wrap(pc)
 	require.NoError(t, err)
-	require.Equal(t, desiredBufferSize, pc.ReadBuffer)
-	require.Equal(t, desiredBufferSize, pc.WriteBuffer)
+	require.Equal(t, DesiredBufferSize, pc.ReadBuffer)
+	require.Equal(t, DesiredBufferSize, pc.WriteBuffer)
 	require.Equal(t, Capabilities{}, conn.Capabilities())
 	// a Conn is used as is
 	wrapped, err := Wrap(conn.(net.PacketConn))

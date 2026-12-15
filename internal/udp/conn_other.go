@@ -14,4 +14,4 @@ func newConn(c net.PacketConn, supportsDF bool) (*basicConn, error) {
 func inspectReadBuffer(any) (int, error)  { return 0, errors.ErrUnsupported }
 func inspectWriteBuffer(any) (int, error) { return 0, errors.ErrUnsupported }
 
-const desiredBufferSize = 7 << 20 // 7 MiB
+const DesiredBufferSize = 7 << 20 // 7 MiB

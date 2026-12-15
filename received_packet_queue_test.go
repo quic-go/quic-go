@@ -61,8 +61,9 @@ func TestReceivedPacketQueueLimits(t *testing.T) {
 	q.Init(h1)
 
 	// the main and the side queue have their own limit
+	limit := udp.DesiredBufferSize / protocol.MaxPacketBufferSize
 	for _, h := range []*pathReceiver{h1, h2} {
-		for range protocol.MaxConnUnprocessedPackets {
+		for range limit {
 			require.True(t, q.Push(receivedPacket{}, h))
 		}
 		require.False(t, q.Push(receivedPacket{}, h))
@@ -75,7 +76,7 @@ func TestReceivedPacketQueueLimits(t *testing.T) {
 		q.Pop()
 		n++
 	}
-	require.Equal(t, 2*protocol.MaxConnUnprocessedPackets, n)
+	require.Equal(t, 2*limit, n)
 }
 
 func TestReceivedPacketQueueClear(t *testing.T) {

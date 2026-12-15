@@ -191,4 +191,4 @@ func IsSendMsgSizeErr(err error) bool {
 
 func IsRecvMsgSizeErr(error) bool { return false }
 
-const desiredBufferSize = 7 << 20 // 7 MiB
+const DesiredBufferSize = 7 << 20 // 7 MiB
