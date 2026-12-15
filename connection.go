@@ -1636,7 +1636,7 @@ func (c *Conn) handleRetryPacket(hdr *wire.Header, data []byte, rcvTime monotime
 		c.qlogger.RecordEvent(qlog.PacketReceived{
 			Header: qlog.PacketHeader{
 				PacketType:       qlog.PacketTypeRetry,
-				DestConnectionID: destConnID,
+				DestConnectionID: hdr.DestConnectionID,
 				SrcConnectionID:  newDestConnID,
 				Version:          hdr.Version,
 				Token:            &qlog.Token{Raw: hdr.Token},
