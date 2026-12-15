@@ -132,7 +132,7 @@ func TestSettingsFrame(t *testing.T) {
 				"frame_type": "settings",
 				"settings": [{
 					"name": "unknown",
-					"name_bytes": 57005,
+					"identifier": 57005,
 					"value": 48879
 				}]
 			}`,
@@ -175,13 +175,13 @@ func TestPriorityUpdateFrame(t *testing.T) {
 func TestReservedFrame(t *testing.T) {
 	check(t, ReservedFrame{Type: 0x1f}, `{
 		"frame_type": "reserved",
-		"frame_type_bytes": 31
+		"frame_type_value": 31
 	}`)
 }
 
 func TestUnknownFrame(t *testing.T) {
 	check(t, UnknownFrame{Type: 0x2a}, `{
 		"frame_type": "unknown",
-		"frame_type_bytes": 42
+		"frame_type_value": 42
 	}`)
 }

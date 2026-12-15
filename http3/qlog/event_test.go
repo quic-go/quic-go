@@ -161,6 +161,6 @@ func TestStreamTypeSetEvent(t *testing.T) {
 		"initiator": "remote",
 		"stream_id": 7,
 		"stream_type": "reserved",
-		"stream_type_bytes": 33
+		"stream_type_value": 33
 	}`, ev)
 }
