@@ -249,6 +249,12 @@ func (c *Conn) qlogTransportParameters(tp *wire.TransportParameters, sentBy prot
 			StatelessResetToken: tp.PreferredAddress.StatelessResetToken,
 		}
 	}
+	if tp.VersionInformation.ChosenVersion != 0 {
+		ev.VersionInformation = &qlog.VersionInformationParameter{
+			ChosenVersion:     tp.VersionInformation.ChosenVersion,
+			AvailableVersions: tp.VersionInformation.AvailableVersions,
+		}
+	}
 	c.qlogger.RecordEvent(ev)
 }
 
