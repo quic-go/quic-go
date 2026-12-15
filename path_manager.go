@@ -104,6 +104,8 @@ func (pm *pathManager) HandlePacket(
 
 	connID, ok := pm.getConnID(p.id)
 	if !ok {
+		// Evict stale paths so the peer can replace the connection IDs they hold.
+		pm.evictStalePaths(t)
 		pm.logger.Debugf("skipping validation of new path %s since no connection ID is available", remoteAddr)
 		return protocol.ConnectionID{}, nil, shouldSwitch
 	}
@@ -166,6 +168,19 @@ func (pm *pathManager) GetOrCreatePath(remoteAddr net.Addr, t monotime.Time) (_ 
 	pm.nextPathID++
 	pm.paths = append(pm.paths, p)
 	return p.id, true, true
+}
+
+func (pm *pathManager) evictStalePaths(t monotime.Time) {
+	var stalePaths int
+	for stalePaths < len(pm.paths) && !pm.paths[stalePaths].lastPacketTime.Add(pathTimeout).After(t) {
+		stalePaths++
+	}
+	for _, p := range pm.paths[:stalePaths] {
+		pm.retireConnID(p.id)
+	}
+	if stalePaths > 0 {
+		pm.paths = slices.Delete(pm.paths, 0, stalePaths)
+	}
 }
 
 func (pm *pathManager) HandlePathResponseFrame(f *wire.PathResponseFrame) {

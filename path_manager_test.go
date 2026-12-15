@@ -391,6 +391,127 @@ func TestPathManagerLimits(t *testing.T) {
 	require.Empty(t, frames)
 }
 
+type pathManagerTestConnIDs struct {
+	available []protocol.ConnectionID
+	assigned  map[pathID]protocol.ConnectionID
+	retired   []protocol.ConnectionID
+}
+
+func newPathManagerWithConnIDs(available ...protocol.ConnectionID) (*pathManager, *pathManagerTestConnIDs) {
+	pool := &pathManagerTestConnIDs{
+		available: append([]protocol.ConnectionID(nil), available...),
+		assigned:  make(map[pathID]protocol.ConnectionID),
+	}
+	return newPathManager(pool.get, pool.retire, utils.DefaultLogger), pool
+}
+
+func (p *pathManagerTestConnIDs) get(id pathID) (protocol.ConnectionID, bool) {
+	if connID, ok := p.assigned[id]; ok {
+		return connID, true
+	}
+	if len(p.available) == 0 {
+		return protocol.ConnectionID{}, false
+	}
+	connID := p.available[0]
+	p.available = p.available[1:]
+	p.assigned[id] = connID
+	return connID, true
+}
+
+func (p *pathManagerTestConnIDs) retire(id pathID) {
+	connID, ok := p.assigned[id]
+	if !ok {
+		return
+	}
+	delete(p.assigned, id)
+	p.retired = append(p.retired, connID)
+}
+
+func TestPathManagerEvictsStalePathsWhenConnIDsRunOut(t *testing.T) {
+	connIDs := []protocol.ConnectionID{
+		protocol.ParseConnectionID([]byte{1, 2, 3, 4, 5, 6, 7, 8}),
+		protocol.ParseConnectionID([]byte{2, 3, 4, 5, 6, 7, 8, 9}),
+		protocol.ParseConnectionID([]byte{3, 4, 5, 6, 7, 8, 9, 0}),
+	}
+
+	t.Run("evicts only stale paths", func(t *testing.T) {
+		pm, pool := newPathManagerWithConnIDs(connIDs[:2]...)
+		firstPathTime := monotime.Now()
+
+		addr1 := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000}
+		pm.GetOrCreatePath(addr1, firstPathTime)
+		gotConnID, frames, _ := pm.HandlePacket(addr1, firstPathTime, nil, true)
+		require.Equal(t, connIDs[0], gotConnID)
+		require.NotEmpty(t, frames)
+
+		addr2 := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1001}
+		secondPathTime := firstPathTime.Add(time.Second)
+		pm.GetOrCreatePath(addr2, secondPathTime)
+		gotConnID, frames, _ = pm.HandlePacket(addr2, secondPathTime, nil, true)
+		require.Equal(t, connIDs[1], gotConnID)
+		require.NotEmpty(t, frames)
+
+		// Both paths are fresh, so a third path cannot get a connection ID yet.
+		addr3 := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1002}
+		now := firstPathTime.Add(pathTimeout - time.Nanosecond)
+		_, isNew, ok := pm.GetOrCreatePath(addr3, now)
+		require.True(t, ok)
+		require.True(t, isNew)
+		gotConnID, frames, _ = pm.HandlePacket(addr3, now, nil, true)
+		require.Zero(t, gotConnID)
+		require.Empty(t, frames)
+		require.Empty(t, pool.retired)
+
+		// Once the first path is stale, only that path is evicted.
+		now = firstPathTime.Add(pathTimeout)
+		gotConnID, frames, _ = pm.HandlePacket(addr3, now, nil, true)
+		require.Zero(t, gotConnID)
+		require.Empty(t, frames)
+		require.Equal(t, connIDs[:1], pool.retired)
+
+		// The fresh path retains its connection ID and continues probing.
+		gotConnID, frames, _ = pm.HandlePacket(addr2, now, nil, false)
+		require.Equal(t, connIDs[1], gotConnID)
+		require.NotEmpty(t, frames)
+	})
+
+	t.Run("evicts all stale paths", func(t *testing.T) {
+		pm, pool := newPathManagerWithConnIDs(connIDs[:2]...)
+
+		now := monotime.Now()
+		addr1 := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000}
+		pm.GetOrCreatePath(addr1, now)
+		gotConnID, frames, _ := pm.HandlePacket(addr1, now, nil, true)
+		require.Equal(t, connIDs[0], gotConnID)
+		require.NotEmpty(t, frames)
+
+		now = now.Add(time.Second)
+		addr2 := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1001}
+		pm.GetOrCreatePath(addr2, now)
+		gotConnID, frames, _ = pm.HandlePacket(addr2, now, nil, true)
+		require.Equal(t, connIDs[1], gotConnID)
+		require.NotEmpty(t, frames)
+
+		// Both connection IDs are in use, and both paths are now stale.
+		now = now.Add(pathTimeout)
+		addr3 := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1002}
+		_, isNew, ok := pm.GetOrCreatePath(addr3, now)
+		require.True(t, ok)
+		require.True(t, isNew)
+		gotConnID, frames, _ = pm.HandlePacket(addr3, now, nil, true)
+		require.Zero(t, gotConnID)
+		require.Empty(t, frames)
+		require.Equal(t, connIDs[:2], pool.retired)
+
+		// The peer provides a replacement connection ID in response to the retirements.
+		pool.available = append(pool.available, connIDs[2])
+		gotConnID, frames, _ = pm.HandlePacket(addr3, now.Add(time.Millisecond), nil, true)
+		require.Equal(t, connIDs[2], gotConnID)
+		require.Len(t, frames, 1)
+		require.IsType(t, &wire.PathChallengeFrame{}, frames[0].Frame)
+	})
+}
+
 type mockAddr struct {
 	str string
 }
