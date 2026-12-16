@@ -70,6 +70,41 @@ func TestSendConnDetectGSOFailure(t *testing.T) {
 	require.False(t, c.capabilities().GSO)
 }
 
+// Lock-free udp.Conn stub: gomock's controller mutex serializes Write and capabilities.
+type gsoErrUDPConn struct {
+	udp.Conn
+}
+
+func (c *gsoErrUDPConn) LocalAddr() net.Addr { return nil }
+func (c *gsoErrUDPConn) WritePacket(p []byte, _ net.Addr, _ []byte, gsoSize uint16, _ protocol.ECN) (int, error) {
+	if gsoSize > 0 {
+		return 0, errGSO
+	}
+	return len(p), nil
+}
+func (c *gsoErrUDPConn) Capabilities() udp.Capabilities { return udp.Capabilities{GSO: true} }
+
+func TestSendConnGSOErrorRace(t *testing.T) {
+	if !platformSupportsGSO {
+		t.Skip("GSO is not supported on this platform")
+	}
+
+	remoteAddr := &net.UDPAddr{IP: net.IPv4(192, 168, 100, 200), Port: 1337}
+	c := newSendConn(&gsoErrUDPConn{}, remoteAddr, udp.PacketInfo{}, utils.DefaultLogger)
+
+	start := make(chan struct{})
+	capRes := make(chan bool, 1)
+	go func() {
+		<-start
+		capRes <- c.capabilities().GSO
+	}()
+	close(start)
+	err := c.Write([]byte("foobar"), 4, protocol.ECNCE)
+	<-capRes
+	require.NoError(t, err)
+	require.False(t, c.capabilities().GSO)
+}
+
 func TestSendConnSendmsgFailures(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("only Linux exhibits this bug, we don't need to work around it on other platforms")
