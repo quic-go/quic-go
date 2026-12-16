@@ -68,7 +68,7 @@ func (r *body) Read(b []byte) (int, error) {
 	n, err := r.str.Read(b)
 	r.remainingContentLength -= int64(n)
 	if err := r.checkContentLengthViolation(); err != nil {
-		return n, err
+		return 0, err
 	}
 	// The peer ended the stream before sending as much content as it announced.
 	// There's nothing left to reset at this point, so only surface the error, like net/http does.

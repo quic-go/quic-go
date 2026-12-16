@@ -181,10 +181,37 @@ func testResponseBodyLengthLimiting(t *testing.T, alongFrameBoundary bool) {
 		make(chan struct{}),
 	)
 	data, err := io.ReadAll(rb)
-	require.Equal(t, []byte("foobar")[:l], data)
+	// When a frame exceeds Content-Length synchronously, Read returns (0, errTooMuchData)
+	// without exposing the final bytes that would satisfy Content-Length.
+	require.Equal(t, []byte("foo"), data)
 	require.ErrorIs(t, err, errTooMuchData)
 	// check that repeated calls to Read also return the right error
 	n, err := rb.Read([]byte{0})
+	require.Zero(t, n)
+	require.ErrorIs(t, err, errTooMuchData)
+}
+
+func TestRequestBodyOversizedSingleDataFrameReturnsZeroBytes(t *testing.T) {
+	var buf bytes.Buffer
+	buf.Write(getDataFrame([]byte("12345" + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")))
+
+	mockCtrl := gomock.NewController(t)
+	str := NewMockDatagramStream(mockCtrl)
+	str.EXPECT().StreamID().Return(quic.StreamID(0)).AnyTimes()
+	str.EXPECT().CancelRead(quic.StreamErrorCode(ErrCodeMessageError))
+	str.EXPECT().CancelWrite(quic.StreamErrorCode(ErrCodeMessageError))
+	str.EXPECT().Read(gomock.Any()).DoAndReturn(buf.Read).AnyTimes()
+
+	rb := newRequestBody(
+		newStream(str, nil, nil, nil),
+		5,
+		nil,
+		t.Context(),
+		nil,
+		nil,
+	)
+	out := make([]byte, 64)
+	n, err := rb.Read(out)
 	require.Zero(t, n)
 	require.ErrorIs(t, err, errTooMuchData)
 }
