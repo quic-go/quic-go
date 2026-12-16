@@ -146,16 +146,7 @@ func (h *sentPacketHistory) Remove(pn protocol.PacketNumber) error {
 		}
 	}
 	h.packets[idx] = nil
-	// clean up all skipped packets directly before this packet number
-	var hasPacketBefore bool
-	for idx > 0 {
-		idx--
-		if h.packets[idx] != nil {
-			hasPacketBefore = true
-			break
-		}
-	}
-	if !hasPacketBefore {
+	if idx == 0 {
 		h.cleanupStart()
 	}
 	if len(h.packets) > 0 && h.packets[0] == nil {
