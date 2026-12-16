@@ -5,7 +5,14 @@ import (
 	"time"
 )
 
-// bottleneck sends the packets from a CoDel queue at the link's bandwidth.
+// aqm is the queue in front of a bandwidth-limited link.
+type aqm interface {
+	Enqueue(p Packet, now time.Time)
+	// Dequeue returns nil if the queue is empty.
+	Dequeue(now time.Time) *Packet
+}
+
+// bottleneck sends the packets from an AQM at the link's bandwidth.
 // The packet due to leave at time t leaves the queue before packets that arrive at t are enqueued,
 // no matter which goroutine runs first.
 type bottleneck struct {
@@ -13,7 +20,7 @@ type bottleneck struct {
 	send      func(Packet)
 
 	mu        sync.Mutex
-	queue     *codelQueue
+	queue     aqm
 	closed    bool
 	newPacket chan struct{}
 	// the dequeued packet that Run hasn't picked up yet
@@ -23,10 +30,16 @@ type bottleneck struct {
 }
 
 func newBottleneck(s LinkSettings, send func(Packet)) *bottleneck {
+	var q aqm
+	if s.DualPI2 {
+		q = newDualPI2(s.MTU, s.Bandwidth, time.Now())
+	} else {
+		q = newCodelQueue(s.MTU)
+	}
 	return &bottleneck{
 		bandwidth: s.Bandwidth,
 		send:      send,
-		queue:     newCodelQueue(s.MTU),
+		queue:     q,
 		newPacket: make(chan struct{}, 1),
 	}
 }

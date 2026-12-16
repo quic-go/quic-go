@@ -20,6 +20,8 @@ type LinkSettings struct {
 	// Packets wait in a CoDel queue (RFC 8289) that marks ECN-capable packets and drops others.
 	// Zero means infinite bandwidth and no queuing.
 	Bandwidth int
+	// DualPI2 replaces the CoDel queue with a DualPI2 queue (RFC 9332).
+	DualPI2 bool
 }
 
 // SimulatedLink simulates a bidirectional network link with variable latency and MTU constraints
