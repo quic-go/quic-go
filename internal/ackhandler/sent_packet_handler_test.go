@@ -708,6 +708,17 @@ func TestSentPacketHandlerDelayBasedLossDetection(t *testing.T) {
 		pl := ev.(qlog.PacketLost)
 		require.Equal(t, pl.Header.PacketNumber == pn3, pl.IsMTUProbePacket)
 	}
+
+	// the timer is also armed if only an MTU probe is left
+	sendPacket(t, now, true)
+	pn5 := sendPacket(t, now, false)
+	_, err = sph.ReceivedAck(
+		&wire.AckFrame{AckRanges: ackRanges(pn5)},
+		protocol.EncryptionInitial,
+		now.Add(time.Second),
+	)
+	require.NoError(t, err)
+	require.Equal(t, now.Add(time.Second*9/8), sph.GetLossDetectionTimeout())
 }
 
 func TestSentPacketHandlerPacketBasedLossDetection(t *testing.T) {
