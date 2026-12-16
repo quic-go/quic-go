@@ -815,7 +815,8 @@ func (h *sentPacketHandler) lossDetectionTime(now monotime.Time) alarmTimer {
 	lossTime, encLevel := h.getLossTimeAndSpace()
 	// Cancel the alarm if no packets are outstanding.
 	// MTU probes and ACK-only packets aren't outstanding, but can have a loss time.
-	if lossTime.IsZero() && h.peerCompletedAddressValidation && !h.hist.HasOutstandingPackets() && !h.hist.HasOutstandingPathProbes() {
+	if lossTime.IsZero() && h.peerCompletedAddressValidation &&
+		!h.hist.HasOutstandingPackets() && !h.hist.HasOutstandingPathProbes() {
 		return alarmTimer{}
 	}
 
