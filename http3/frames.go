@@ -267,6 +267,12 @@ func parseSettingsFrame(r io.Reader, l uint64, headerLen int, streamID quic.Stre
 			datagram = int64(val)
 			frame.Datagram = val == 1
 		default:
+			// Reserved HTTP/2 setting identifiers MUST be treated as a connection
+			// error of type H3_SETTINGS_ERROR (RFC 9114 Section 7.2.4.1 & 11.2.2).
+			switch id {
+			case 0x0, 0x2, 0x3, 0x4, 0x5:
+				return nil, &Error{ErrorCode: ErrCodeSettingsError, ErrorMessage: fmt.Sprintf("reserved setting: %d", id)}
+			}
 			if _, ok := frame.Other[id]; ok {
 				return nil, fmt.Errorf("duplicate setting: %d", id)
 			}

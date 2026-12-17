@@ -556,3 +556,30 @@ func FuzzFrameParser(f *testing.F) {
 		}
 	})
 }
+
+func TestParserSettingsFrameReservedHTTP2Settings(t *testing.T) {
+	for _, id := range []uint64{0x0, 0x2, 0x3, 0x4, 0x5} {
+		t.Run(fmt.Sprintf("0x%x", id), func(t *testing.T) {
+			settings := appendSetting(nil, id, 0)
+			data := quicvarint.Append(nil, 4)
+			data = quicvarint.Append(data, uint64(len(settings)))
+			data = append(data, settings...)
+			fp := frameParser{r: bytes.NewReader(data)}
+			_, err := fp.ParseNext(nil)
+			var h3Err *Error
+			require.ErrorAs(t, err, &h3Err)
+			require.Equal(t, ErrCodeSettingsError, h3Err.ErrorCode)
+		})
+	}
+	t.Run("GREASE 0x21 allowed", func(t *testing.T) {
+		settings := appendSetting(nil, 0x21, 1)
+		data := quicvarint.Append(nil, 4)
+		data = quicvarint.Append(data, uint64(len(settings)))
+		data = append(data, settings...)
+		fp := frameParser{r: bytes.NewReader(data)}
+		f, err := fp.ParseNext(nil)
+		require.NoError(t, err)
+		sf := f.(*settingsFrame)
+		require.Equal(t, uint64(1), sf.Other[0x21])
+	})
+}

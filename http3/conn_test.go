@@ -189,6 +189,24 @@ func TestConnControlStreamFailures(t *testing.T) {
 			ErrCodeFrameError,
 		)
 	})
+	for _, tc := range []struct {
+		name string
+		id   uint64
+	}{
+		{"reserved setting 0x0", 0x0},
+		{"reserved setting 0x2", 0x2},
+		{"reserved setting 0x3", 0x3},
+		{"reserved setting 0x4", 0x4},
+		{"reserved setting 0x5", 0x5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testConnControlStreamFailures(t,
+				(&settingsFrame{Other: map[uint64]uint64{tc.id: 0}}).Append(nil),
+				nil,
+				ErrCodeSettingsError,
+			)
+		})
+	}
 	t.Run("control stream closed before SETTINGS", func(t *testing.T) {
 		testConnControlStreamFailures(t, nil, io.EOF, ErrCodeClosedCriticalStream)
 	})

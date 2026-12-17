@@ -299,6 +299,10 @@ func (c *rawConn) handleControlStream(str *quic.ReceiveStream) {
 			c.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeMissingSettings), "")
 			return
 		}
+		if h3Err, ok := errors.AsType[*Error](err); ok {
+			c.conn.CloseWithError(quic.ApplicationErrorCode(h3Err.ErrorCode), h3Err.ErrorMessage)
+			return
+		}
 		_, isStreamError := errors.AsType[*quic.StreamError](err)
 		if err == io.EOF || isStreamError {
 			c.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeClosedCriticalStream), "")
