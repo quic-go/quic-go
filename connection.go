@@ -3290,6 +3290,7 @@ func (c *Conn) getPathManager() *pathManagerOutgoing {
 
 	// Initialize the path manager
 	new := newPathManagerOutgoing(
+		c.ctx,
 		c.connIDManager.GetConnIDForPath,
 		c.connIDManager.RetireConnIDForPath,
 		c.scheduleSending,
@@ -3307,6 +3308,11 @@ func (c *Conn) getPathManager() *pathManagerOutgoing {
 func (c *Conn) AddPath(t *Transport) (*Path, error) {
 	if c.perspective == protocol.PerspectiveServer {
 		return nil, errors.New("server cannot initiate connection migration")
+	}
+	select {
+	case <-c.ctx.Done():
+		return nil, context.Cause(c.ctx)
+	default:
 	}
 	select {
 	case <-c.handshakeCompleteChan:

@@ -3881,6 +3881,85 @@ func testConnectionMigration(t *testing.T, enabled bool) {
 	}
 }
 
+func TestConnectionMigrationClosedConnection(t *testing.T) {
+	newRunningClient := func(t *testing.T) (*testConnection, chan error) {
+		t.Helper()
+		tc := newClientTestConnection(t, nil, nil, false, connectionOptHandshakeConfirmed())
+		require.NoError(t, tc.conn.handleTransportParameters(&wire.TransportParameters{
+			InitialSourceConnectionID:       tc.destConnID,
+			OriginalDestinationConnectionID: tc.destConnID,
+		}))
+		tc.packer.EXPECT().AppendPacket(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(
+			shortHeaderPacket{}, errNothingToPack,
+		).AnyTimes()
+		tc.packer.EXPECT().PackApplicationClose(gomock.Any(), gomock.Any(), gomock.Any()).Return(
+			&coalescedPacket{buffer: udp.GetPacketBuffer()}, nil,
+		).AnyTimes()
+		tc.connRunner.EXPECT().Remove(gomock.Any()).AnyTimes()
+		errChan := make(chan error, 1)
+		go func() { errChan <- tc.conn.run() }()
+		return tc, errChan
+	}
+
+	t.Run("AddPath on closed connection", func(t *testing.T) {
+		tc, errChan := newRunningClient(t)
+		require.NoError(t, tc.conn.CloseWithError(42, "closed"))
+		<-errChan
+
+		tr := &Transport{Conn: newUDPConnLocalhost(t)}
+		defer tr.Close()
+		_, err := tc.conn.AddPath(tr)
+		var appErr *ApplicationError
+		require.ErrorAs(t, err, &appErr)
+		require.Equal(t, ApplicationErrorCode(42), appErr.ErrorCode)
+	})
+
+	t.Run("Probe after connection closes", func(t *testing.T) {
+		tc, errChan := newRunningClient(t)
+		tr := &Transport{Conn: newUDPConnLocalhost(t)}
+		defer tr.Close()
+		path, err := tc.conn.AddPath(tr)
+		require.NoError(t, err)
+
+		require.NoError(t, tc.conn.CloseWithError(42, "closed"))
+		<-errChan
+
+		probeErrChan := make(chan error, 1)
+		go func() { probeErrChan <- path.Probe(context.Background()) }()
+		select {
+		case err := <-probeErrChan:
+			var appErr *ApplicationError
+			require.ErrorAs(t, err, &appErr)
+			require.Equal(t, ApplicationErrorCode(42), appErr.ErrorCode)
+		case <-time.After(time.Second):
+			t.Fatal("Path.Probe blocked after connection closed")
+		}
+	})
+
+	t.Run("connection closes during Probe", func(t *testing.T) {
+		tc, errChan := newRunningClient(t)
+		tr := &Transport{Conn: newUDPConnLocalhost(t)}
+		defer tr.Close()
+		path, err := tc.conn.AddPath(tr)
+		require.NoError(t, err)
+
+		probeErrChan := make(chan error, 1)
+		go func() { probeErrChan <- path.Probe(context.Background()) }()
+
+		require.NoError(t, tc.conn.CloseWithError(42, "closed"))
+		<-errChan
+
+		select {
+		case err := <-probeErrChan:
+			var appErr *ApplicationError
+			require.ErrorAs(t, err, &appErr)
+			require.Equal(t, ApplicationErrorCode(42), appErr.ErrorCode)
+		case <-time.After(time.Second):
+			t.Fatal("Path.Probe blocked when connection closed")
+		}
+	})
+}
+
 func TestConnectionDatagrams(t *testing.T) {
 	t.Run("disabled", func(t *testing.T) {
 		testConnectionDatagrams(t, false)

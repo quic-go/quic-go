@@ -31,7 +31,7 @@ type Path struct {
 }
 
 // Probe validates the path, checking that the peer is reachable on it.
-// It blocks until the path is validated, the context is canceled, or the path is closed.
+// It blocks until the path is validated, the context is canceled, the path is closed, or the connection is closed.
 // Once it returns nil, the connection can switch to the path using [Path.Switch].
 // Probing a path again resets its validation: switching to it fails until the new probe succeeds.
 // It must not be called concurrently.
@@ -40,14 +40,24 @@ func (p *Path) Probe(ctx context.Context) error {
 	if !ok {
 		return ErrPathClosed
 	}
+	if p.pathManager.connCtx.Err() != nil {
+		return context.Cause(p.pathManager.connCtx)
+	}
 	p.pathManager.EnqueueProbe(p.id)
 	nextProbeDur := p.initialRTT
 	var timer *time.Timer
 	var timerChan <-chan time.Time
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
 			return context.Cause(ctx)
+		case <-p.pathManager.connCtx.Done():
+			return context.Cause(p.pathManager.connCtx)
 		case <-validated:
 			return nil
 		case <-timerChan:
@@ -97,6 +107,7 @@ type pathOutgoing struct {
 }
 
 type pathManagerOutgoing struct {
+	connCtx         context.Context
 	getConnID       func(pathID) (_ protocol.ConnectionID, ok bool)
 	retireConnID    func(pathID)
 	scheduleSending func()
@@ -114,11 +125,13 @@ type pathManagerOutgoing struct {
 // function must be side-effect free as it may be called multiple times for a
 // single connection.
 func newPathManagerOutgoing(
+	connCtx context.Context,
 	getConnID func(pathID) (_ protocol.ConnectionID, ok bool),
 	retireConnID func(pathID),
 	scheduleSending func(),
 ) *pathManagerOutgoing {
 	return &pathManagerOutgoing{
+		connCtx:         connCtx,
 		activePath:      0, // at initialization time, we're guaranteed to be using the handshake path
 		nextPathID:      1,
 		getConnID:       getConnID,
@@ -182,6 +195,9 @@ func (pm *pathManagerOutgoing) SwitchToPath(id pathID) error {
 	p, ok := pm.paths[id]
 	if !ok {
 		return ErrPathClosed
+	}
+	if pm.connCtx.Err() != nil {
+		return context.Cause(pm.connCtx)
 	}
 	if !p.isValidated {
 		return ErrPathNotValidated

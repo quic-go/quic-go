@@ -2,6 +2,7 @@ package quic
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -15,6 +16,7 @@ import (
 func TestPathManagerOutgoingPathProbing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		pm := newPathManagerOutgoing(
+			context.Background(),
 			func(id pathID) (protocol.ConnectionID, bool) {
 				return protocol.ParseConnectionID([]byte{1, 2, 3, 4, 5, 6, 7, 8}), true
 			},
@@ -138,6 +140,7 @@ func TestPathManagerOutgoingRetransmissions(t *testing.T) {
 		var retiredConnIDs []protocol.ConnectionID
 		scheduledSending := make(chan struct{}, 20)
 		pm := newPathManagerOutgoing(
+			context.Background(),
 			func(id pathID) (protocol.ConnectionID, bool) { return connIDs[id], true },
 			func(id pathID) { retiredConnIDs = append(retiredConnIDs, connIDs[id]) },
 			func() { scheduledSending <- struct{}{} },
@@ -253,6 +256,7 @@ func TestPathManagerOutgoingAbandonPath(t *testing.T) {
 		}
 		var retiredPaths []pathID
 		pm := newPathManagerOutgoing(
+			context.Background(),
 			func(id pathID) (protocol.ConnectionID, bool) {
 				connID := connIDs[0]
 				connIDs = connIDs[1:]
@@ -327,6 +331,7 @@ func TestPathManagerOutgoingAbandonValidatedPath(t *testing.T) {
 		}
 		var retiredPaths []pathID
 		pm := newPathManagerOutgoing(
+			context.Background(),
 			func(id pathID) (protocol.ConnectionID, bool) {
 				if len(connIDs) == 0 {
 					return protocol.ConnectionID{}, false
@@ -357,5 +362,42 @@ func TestPathManagerOutgoingAbandonValidatedPath(t *testing.T) {
 		pm.ApplyPathChanges()
 		require.Equal(t, []pathID{p.id}, retiredPaths,
 			"the connection ID of a validated path must be retired when the path is abandoned")
+	})
+}
+
+func TestPathManagerOutgoingConnectionClosed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		connCtx, cancelConn := context.WithCancelCause(context.Background())
+		scheduled := false
+		pm := newPathManagerOutgoing(
+			connCtx,
+			func(id pathID) (protocol.ConnectionID, bool) {
+				return protocol.ParseConnectionID([]byte{1, 2, 3, 4, 5, 6, 7, 8}), true
+			},
+			func(id pathID) {},
+			func() { scheduled = true },
+		)
+
+		p := pm.NewPath(&Transport{}, time.Second, func(pathID) {})
+		errChan := make(chan error, 1)
+		go func() { errChan <- p.Probe(context.Background()) }()
+		synctest.Wait()
+
+		closeErr := errors.New("connection closed")
+		cancelConn(closeErr)
+		synctest.Wait()
+
+		select {
+		case err := <-errChan:
+			require.ErrorIs(t, err, closeErr)
+		default:
+			t.Fatal("Probe should have returned after connection closed")
+		}
+
+		// Probing again on a closed connection returns immediately without scheduling.
+		scheduled = false
+		require.ErrorIs(t, p.Probe(context.Background()), closeErr)
+		require.False(t, scheduled)
+		require.ErrorIs(t, p.Switch(), closeErr)
 	})
 }
