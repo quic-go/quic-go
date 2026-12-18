@@ -375,6 +375,20 @@ func TestParserSettingsFrameDatagramInvalidValue(t *testing.T) {
 	require.EqualError(t, err, "invalid value for SETTINGS_H3_DATAGRAM: 1337")
 }
 
+func TestParserSettingsFrameReservedSetting(t *testing.T) {
+	var closeCode quic.ApplicationErrorCode
+	fp := frameParser{
+		r: bytes.NewReader((&settingsFrame{Other: map[uint64]uint64{2: 0}}).Append(nil)),
+		closeConn: func(code quic.ApplicationErrorCode, _ string) error {
+			closeCode = code
+			return nil
+		},
+	}
+	_, err := fp.ParseNext(nil)
+	require.EqualError(t, err, "http3: reserved setting: 0x2")
+	require.Equal(t, quic.ApplicationErrorCode(ErrCodeSettingsError), closeCode)
+}
+
 func TestParserSettingsFrameExtendedConnect(t *testing.T) {
 	t.Run("enabled", func(t *testing.T) {
 		testParserSettingsFrameExtendedConnect(t, 1)
