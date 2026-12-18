@@ -370,9 +370,17 @@ func TestParserSettingsFrameDatagramInvalidValue(t *testing.T) {
 	data := quicvarint.Append(nil, 4) // type byte
 	data = quicvarint.Append(data, uint64(len(settings)))
 	data = append(data, settings...)
-	fp := frameParser{r: bytes.NewReader(data)}
+	var closeCode quic.ApplicationErrorCode
+	fp := frameParser{
+		r: bytes.NewReader(data),
+		closeConn: func(code quic.ApplicationErrorCode, _ string) error {
+			closeCode = code
+			return nil
+		},
+	}
 	_, err := fp.ParseNext(nil)
 	require.EqualError(t, err, "invalid value for SETTINGS_H3_DATAGRAM: 1337")
+	require.Equal(t, quic.ApplicationErrorCode(ErrCodeSettingsError), closeCode)
 }
 
 func TestParserSettingsFrameExtendedConnect(t *testing.T) {
