@@ -20,6 +20,8 @@ type frame any
 
 var errPriorityUpdateForPush = errors.New("http3: PRIORITY_UPDATE frame for push")
 
+var errInvalidDatagramSetting = errors.New("invalid value for SETTINGS_H3_DATAGRAM")
+
 // The maximum length of an encoded HTTP/3 frame header is 16:
 // The frame has a type and length field, both QUIC varints (maximum 8 bytes in length)
 const frameHeaderLen = 16
@@ -121,7 +123,15 @@ func (p *frameParser) ParseNext(qlogger qlogwriter.Recorder) (frame, error) {
 				headerLen: r.NumRead,
 			}, nil
 		case 0x4: // SETTINGS
-			return parseSettingsFrame(p, l, r.NumRead, p.streamID, qlogger)
+			f, err := parseSettingsFrame(p, l, r.NumRead, p.streamID, qlogger)
+			if err != nil {
+				// An invalid SETTINGS_H3_DATAGRAM value is an H3_SETTINGS_ERROR (RFC 9297, Section 2.1.1).
+				if errors.Is(err, errInvalidDatagramSetting) {
+					p.closeConn(quic.ApplicationErrorCode(ErrCodeSettingsError), "")
+				}
+				return nil, err
+			}
+			return f, nil
 		case 0x3: // unsupported: CANCEL_PUSH
 			if qlogger != nil {
 				qlogger.RecordEvent(qlog.FrameParsed{
@@ -262,7 +272,7 @@ func parseSettingsFrame(r io.Reader, l uint64, headerLen int, streamID quic.Stre
 				return nil, fmt.Errorf("duplicate setting: %d", id)
 			}
 			if val != 0 && val != 1 {
-				return nil, fmt.Errorf("invalid value for SETTINGS_H3_DATAGRAM: %d", val)
+				return nil, fmt.Errorf("%w: %d", errInvalidDatagramSetting, val)
 			}
 			datagram = int64(val)
 			frame.Datagram = val == 1
