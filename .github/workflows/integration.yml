@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ "ubuntu" ]
-        go: [ "1.26.x", "1.27.x" ]
+        go: [ "1.26.x", "1.27.x", "1.28.0-rc.1" ]
         race: [ false ]
         include:
           - os: "ubuntu"
