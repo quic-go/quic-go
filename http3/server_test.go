@@ -112,6 +112,17 @@ func testServerSettings(t *testing.T, enableDatagrams bool, other map[uint64]uin
 	require.Equal(t, settingsFrame.Other, other)
 }
 
+func TestServerReservedAdditionalSettings(t *testing.T) {
+	_, serverConn := newConnPair(t)
+	s := &Server{AdditionalSettings: map[uint64]uint64{2: 1}}
+	_, err := s.NewRawServerConn(serverConn)
+	require.EqualError(t, err, "http3: reserved setting in AdditionalSettings: 0x2")
+	require.ErrorIs(t,
+		context.Cause(serverConn.Context()),
+		&quic.ApplicationError{ErrorCode: quic.ApplicationErrorCode(ErrCodeInternalError)},
+	)
+}
+
 func TestServerRequestHandling(t *testing.T) {
 	t.Run("200 with an empty handler", func(t *testing.T) {
 		var eventRecorder events.Recorder

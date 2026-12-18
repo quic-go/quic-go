@@ -215,6 +215,12 @@ func TestTransportMultipleQUICVersions(t *testing.T) {
 	require.EqualError(t, err, "can only use a single QUIC version for dialing a HTTP/3 connection")
 }
 
+func TestTransportReservedAdditionalSettings(t *testing.T) {
+	tr := &Transport{AdditionalSettings: map[uint64]uint64{2: 1}}
+	_, err := tr.RoundTrip(httptest.NewRequest(http.MethodGet, "https://example.com", nil))
+	require.EqualError(t, err, "http3: reserved setting in AdditionalSettings: 0x2")
+}
+
 func TestTransportDoesNotModifyQUICConfig(t *testing.T) {
 	qconf := &quic.Config{Versions: []quic.Version{quic.Version1}}
 	tr := &Transport{

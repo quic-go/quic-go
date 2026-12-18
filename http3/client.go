@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -82,6 +83,10 @@ func newClientConn(
 	disableCompression bool,
 	logger *slog.Logger,
 ) *ClientConn {
+	// NewClientConn can't return an error, so drop reserved settings instead of sending them.
+	additionalSettings = maps.Clone(additionalSettings)
+	maps.DeleteFunc(additionalSettings, func(id, _ uint64) bool { return isReservedSetting(id) })
+
 	var qlogger qlogwriter.Recorder
 	if qlogTrace := conn.QlogTrace(); qlogTrace != nil {
 		qlogger = qlogTrace.AddProducer()

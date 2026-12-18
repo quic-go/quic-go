@@ -93,6 +93,24 @@ func testClientSettings(t *testing.T, enableDatagrams bool, other map[uint64]uin
 	)
 }
 
+func TestClientDropsReservedSettings(t *testing.T) {
+	clientConn, serverConn := newConnPair(t)
+	settings := map[uint64]uint64{2: 1, 13: 37}
+	(&Transport{AdditionalSettings: settings}).NewClientConn(clientConn)
+	require.Len(t, settings, 2) // the caller's map is not modified
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	str, err := serverConn.AcceptUniStream(ctx)
+	require.NoError(t, err)
+	str.SetReadDeadline(time.Now().Add(time.Second))
+	_, err = quicvarint.Read(quicvarint.NewReader(str))
+	require.NoError(t, err)
+	f, err := (&frameParser{r: str, closeConn: serverConn.CloseWithError}).ParseNext(nil)
+	require.NoError(t, err)
+	require.Equal(t, map[uint64]uint64{13: 37}, f.(*settingsFrame).Other)
+}
+
 func encodeResponse(t *testing.T, status int) []byte {
 	t.Helper()
 

@@ -141,6 +141,11 @@ var (
 )
 
 func (t *Transport) init() error {
+	for id := range t.AdditionalSettings {
+		if isReservedSetting(id) {
+			return fmt.Errorf("http3: reserved setting in AdditionalSettings: %#x", id)
+		}
+	}
 	if t.newClientConn == nil {
 		t.newClientConn = func(conn *quic.Conn) clientConn {
 			return newClientConn(

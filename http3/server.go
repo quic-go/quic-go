@@ -476,6 +476,12 @@ func (s *Server) NewRawServerConn(conn *quic.Conn) (*RawServerConn, error) {
 }
 
 func (s *Server) newRawServerConn(conn *quic.Conn) (*RawServerConn, *quic.SendStream, error) {
+	for id := range s.AdditionalSettings {
+		if isReservedSetting(id) {
+			conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeInternalError), "")
+			return nil, nil, fmt.Errorf("http3: reserved setting in AdditionalSettings: %#x", id)
+		}
+	}
 	var qlogger qlogwriter.Recorder
 	if qlogTrace := conn.QlogTrace(); qlogTrace != nil {
 		qlogger = qlogTrace.AddProducer()
