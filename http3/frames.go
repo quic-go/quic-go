@@ -121,7 +121,17 @@ func (p *frameParser) ParseNext(qlogger qlogwriter.Recorder) (frame, error) {
 				headerLen: r.NumRead,
 			}, nil
 		case 0x4: // SETTINGS
-			return parseSettingsFrame(p, l, r.NumRead, p.streamID, qlogger)
+			f, err := parseSettingsFrame(p, l, r.NumRead, p.streamID, qlogger)
+			if err != nil {
+				return nil, err
+			}
+			for id := range f.Other {
+				if isReservedSetting(id) {
+					p.closeConn(quic.ApplicationErrorCode(ErrCodeSettingsError), "")
+					return nil, fmt.Errorf("http3: reserved setting: %#x", id)
+				}
+			}
+			return f, nil
 		case 0x3: // unsupported: CANCEL_PUSH
 			if qlogger != nil {
 				qlogger.RecordEvent(qlog.FrameParsed{
@@ -208,6 +218,12 @@ const (
 	// HTTP Datagrams, RFC 9297
 	settingDatagram = 0x33
 )
+
+// isReservedSetting reports whether id is an HTTP/2 setting without an HTTP/3 equivalent.
+// These settings must not be sent, and receiving one is a connection error (RFC 9114, Section 7.2.4.1).
+func isReservedSetting(id uint64) bool {
+	return id >= 0x2 && id <= 0x5
+}
 
 type settingsFrame struct {
 	MaxFieldSectionSize int64 // SETTINGS_MAX_FIELD_SECTION_SIZE, -1 if not set
