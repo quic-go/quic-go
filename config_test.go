@@ -29,6 +29,11 @@ func TestConfigValidation(t *testing.T) {
 		require.Equal(t, uint64(10), conf.MaxStreamReceiveWindow)
 	})
 
+	t.Run("congestion control", func(t *testing.T) {
+		require.NoError(t, validateConfig(&Config{CongestionControl: CongestionControlPrague}))
+		require.EqualError(t, validateConfig(&Config{CongestionControl: 42}), "invalid congestion control algorithm: 42")
+	})
+
 	t.Run("stream limits", func(t *testing.T) {
 		conf := populateConfig(&Config{
 			MaxIncomingStreams:    1<<60 + 1,
@@ -125,6 +130,8 @@ func configWithNonZeroNonFunctionFields(t *testing.T) *Config {
 			f.Set(reflect.ValueOf(true))
 		case "EnableStreamResetPartialDelivery":
 			f.Set(reflect.ValueOf(true))
+		case "CongestionControl":
+			f.Set(reflect.ValueOf(CongestionControlPrague))
 		default:
 			t.Fatalf("all fields must be accounted for, but saw unknown field %q", fn)
 		}

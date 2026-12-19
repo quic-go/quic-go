@@ -39,6 +39,11 @@ func validateConfig(config *Config) error {
 			return fmt.Errorf("invalid QUIC version: %s", v)
 		}
 	}
+	switch config.CongestionControl {
+	case CongestionControlNewReno, CongestionControlPrague:
+	default:
+		return fmt.Errorf("invalid congestion control algorithm: %d", config.CongestionControl)
+	}
 	return nil
 }
 
@@ -113,6 +118,7 @@ func populateConfig(config *Config) *Config {
 		InitialPacketSize:                initialPacketSize,
 		DisablePathMTUDiscovery:          config.DisablePathMTUDiscovery,
 		EnableStreamResetPartialDelivery: config.EnableStreamResetPartialDelivery,
+		CongestionControl:                config.CongestionControl,
 		Allow0RTT:                        config.Allow0RTT,
 		Tracer:                           config.Tracer,
 	}
