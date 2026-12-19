@@ -201,7 +201,8 @@ func (c *renoSender) OnECNCongestionEvent(largestAcked protocol.PacketNumber, ne
 		return
 	}
 
-	reduction := c.prague.OnCongestionMarks(newECNCE, now, c.inRecovery())
+	// c.largestAcked doesn't include this ACK frame yet.
+	reduction := c.prague.OnCongestionMarks(newECNCE, now, largestAcked <= c.largestSentAtLastCutback)
 	if reduction == 0 {
 		return
 	}

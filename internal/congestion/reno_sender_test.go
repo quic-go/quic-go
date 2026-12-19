@@ -591,6 +591,10 @@ func TestPragueECNResponse(t *testing.T) {
 	window = sender.GetCongestionWindow()
 	sender.OnECNCongestionEvent(31, 1, now.Add(time.Second))
 	require.Equal(t, window, sender.GetCongestionWindow())
+	// an ACK frame for a packet sent after the loss ends loss recovery
+	sender.OnPacketSent(now.Add(time.Second), 32, maxDatagramSize, true)
+	sender.OnECNCongestionEvent(32, 1, now.Add(2*time.Second))
+	require.Equal(t, protocol.ByteCount(float64(window)*(1-137.0/288)), sender.GetCongestionWindow())
 }
 
 func TestPragueRTTIndependence(t *testing.T) {
