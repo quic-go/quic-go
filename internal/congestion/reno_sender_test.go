@@ -561,25 +561,27 @@ func TestPragueECNResponse(t *testing.T) {
 		sender.OnPacketSent(now, pn, maxDatagramSize, true)
 	}
 	// The first CE mark sets alpha to 1, which halves the window and ends slow start.
-	sender.OnECNCongestionEvent(0, 1, now)
+	// 2 of the 3 marks are on ACK-only packets.
+	sender.OnECNCongestionEvent(0, 3, now)
 	require.Equal(t, 16*maxDatagramSize, sender.GetCongestionWindow())
 	require.False(t, sender.inSlowStart())
+	sender.OnPacketAcked(0, maxDatagramSize, 16*maxDatagramSize, now)
 	// no further decrease for one RTT
 	sender.OnECNCongestionEvent(1, 1, now.Add(99*time.Millisecond))
 	require.Equal(t, 16*maxDatagramSize, sender.GetCongestionWindow())
 
-	// additive increase skips the 2 marked packets
-	for pn := range protocol.PacketNumber(17) {
+	// additive increase only skips the 2 marked packets
+	for pn := protocol.PacketNumber(1); pn < 17; pn++ {
 		sender.OnPacketAcked(pn, maxDatagramSize, 16*maxDatagramSize, now.Add(99*time.Millisecond))
 	}
 	require.Equal(t, 16*maxDatagramSize, sender.GetCongestionWindow())
 	sender.OnPacketAcked(17, maxDatagramSize, 16*maxDatagramSize, now.Add(99*time.Millisecond))
 	require.Equal(t, 17*maxDatagramSize, sender.GetCongestionWindow())
 
-	// 2 of 18 acknowledged packets were marked: alpha = 1 + (2/18 - 1)/16 = 17/18
+	// 4 marks for 18 acknowledged packets: alpha = 1 + (4/18 - 1)/16 = 137/144
 	window := sender.GetCongestionWindow()
 	sender.OnECNCongestionEvent(17, 1, now.Add(100*time.Millisecond))
-	require.Equal(t, protocol.ByteCount(float64(window)*(1-17.0/36)), sender.GetCongestionWindow())
+	require.Equal(t, protocol.ByteCount(float64(window)*(1-137.0/288)), sender.GetCongestionWindow())
 
 	// loss after an ECN reduction is still a Reno loss
 	window = sender.GetCongestionWindow()

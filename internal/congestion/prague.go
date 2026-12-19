@@ -30,7 +30,7 @@ type prague struct {
 
 	// time of the last ECN reduction, zero before the first
 	lastReduction monotime.Time
-	// CE marks that weren't yet attributed to an acknowledged packet
+	// CE marks of the latest ACK frame with new marks that weren't yet attributed to an acknowledged packet
 	unattributedMarks int64
 
 	rounds   int
@@ -65,7 +65,8 @@ func (p *prague) OnPacketAcked(
 	return ackedBytes
 }
 
-// OnCongestionMarks is called when an ACK frame reports newly CE-marked packets.
+// OnCongestionMarks is called when an ACK frame reports newly CE-marked packets,
+// before OnPacketAcked for the packets acknowledged by that ACK frame.
 // It returns the fraction by which to reduce the congestion window (Section 2.4.2),
 // or 0 if the last reduction was less than rtt_virt ago, or during loss recovery (Section 2.4.1).
 func (p *prague) OnCongestionMarks(newECNCE int64, now monotime.Time, inLossRecovery bool) float64 {
@@ -77,7 +78,9 @@ func (p *prague) OnCongestionMarks(newECNCE int64, now monotime.Time, inLossReco
 	}
 	p.maybeUpdateAlpha(now)
 	p.markedPackets += newECNCE
-	p.unattributedMarks += newECNCE
+	// Marks are attributed to the packets acknowledged by the same ACK frame (Section 2.4.3).
+	// Surplus marks (e.g. on ACK-only packets) don't accumulate.
+	p.unattributedMarks = newECNCE
 
 	if inLossRecovery {
 		return 0
