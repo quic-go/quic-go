@@ -838,8 +838,8 @@ func TestClientConnGoAwayConcurrent(t *testing.T) {
 func TestClientConnGoAwayFailures(t *testing.T) {
 	t.Run("invalid frame", func(t *testing.T) {
 		b := (&settingsFrame{}).Append(nil)
-		// 1337 is invalid value for the Extended CONNECT setting
-		b = (&settingsFrame{Other: map[uint64]uint64{settingExtendedConnect: 1337}}).Append(b)
+		// a GOAWAY frame with a 2-byte payload that holds a 1-byte varint
+		b = append(b, 0x7, 0x2, 0x1, 0x0)
 		testClientConnGoAwayFailures(t, b, nil, ErrCodeFrameError)
 	})
 
