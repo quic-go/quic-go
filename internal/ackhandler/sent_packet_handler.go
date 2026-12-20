@@ -3,8 +3,6 @@ package ackhandler
 import (
 	"errors"
 	"fmt"
-	"os"
-	"strconv"
 	"time"
 
 	"github.com/quic-go/quic-go/internal/congestion"
@@ -150,16 +148,14 @@ func NewSentPacketHandler(
 	connStats *utils.ConnectionStats,
 	clientAddressValidated bool,
 	enableECN bool,
+	cc congestion.Algorithm,
 	ignorePacketsBelow func(protocol.PacketNumber),
 	pers protocol.Perspective,
 	qlogger qlogwriter.Recorder,
 	logger utils.Logger,
 ) SentPacketHandler {
 	// Prague requires ECN.
-	var prague bool
-	if enableECN {
-		prague, _ = strconv.ParseBool(os.Getenv("QUIC_GO_ENABLE_PRAGUE"))
-	}
+	prague := cc == congestion.AlgorithmPrague && enableECN
 	congestion := congestion.NewRenoSender(rttStats, initialMaxDatagramSize, prague, qlogger)
 
 	h := &sentPacketHandler{
@@ -214,6 +210,9 @@ func (h *sentPacketHandler) qlogRecoveryParametersSet(initial bool) {
 		ev.InitialCongestionWindow = h.congestion.GetCongestionWindow()
 		ev.InitialRTT = h.rttStats.SmoothedRTT()
 		ev.CongestionController = "newreno"
+		if h.prague && h.enableECN {
+			ev.CongestionController = "prague"
+		}
 	}
 	h.qlogger.RecordEvent(ev)
 }

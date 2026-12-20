@@ -5,6 +5,16 @@ import (
 	"github.com/quic-go/quic-go/internal/protocol"
 )
 
+// Algorithm is a congestion control algorithm.
+type Algorithm uint8
+
+const (
+	// AlgorithmNewReno is NewReno (RFC 9002).
+	AlgorithmNewReno Algorithm = iota
+	// AlgorithmPrague is Prague (draft-briscoe-iccrg-prague-congestion-control).
+	AlgorithmPrague
+)
+
 // A SendAlgorithm performs congestion control
 type SendAlgorithm interface {
 	TimeUntilSend() monotime.Time

@@ -20,9 +20,9 @@ func TestCongestionControl(t *testing.T) {
 		bandwidth = 10_000_000 // bits per second
 		rtt       = 40 * time.Millisecond
 	)
-	throughputECN, statsECN := measureBulkTransfer(t, simnet.LinkSettings{Bandwidth: bandwidth}, rtt, true)
-	throughputNoECN, statsNoECN := measureBulkTransfer(t, simnet.LinkSettings{Bandwidth: bandwidth}, rtt, false)
-	throughputDualPI2, statsDualPI2 := measureBulkTransfer(t, simnet.LinkSettings{Bandwidth: bandwidth, DualPI2: true}, rtt, true)
+	throughputECN, statsECN := measureBulkTransfer(t, simnet.LinkSettings{Bandwidth: bandwidth}, rtt, true, quic.CongestionControlNewReno)
+	throughputNoECN, statsNoECN := measureBulkTransfer(t, simnet.LinkSettings{Bandwidth: bandwidth}, rtt, false, quic.CongestionControlNewReno)
+	throughputDualPI2, statsDualPI2 := measureBulkTransfer(t, simnet.LinkSettings{Bandwidth: bandwidth, DualPI2: true}, rtt, true, quic.CongestionControlNewReno)
 	t.Logf("with ECN: %.2f Mbit/s, %d packets lost, smoothed RTT %s",
 		throughputECN/1e6, statsECN.PacketsLost, statsECN.SmoothedRTT)
 	t.Logf("without ECN: %.2f Mbit/s, %d packets lost, smoothed RTT %s",
@@ -58,9 +58,8 @@ func TestCongestionControlPrague(t *testing.T) {
 		bandwidth = 10_000_000 // bits per second
 		rtt       = 40 * time.Millisecond
 	)
-	t.Setenv("QUIC_GO_ENABLE_PRAGUE", "true")
-	throughput, stats := measureBulkTransfer(t, simnet.LinkSettings{Bandwidth: bandwidth, DualPI2: true}, rtt, true)
-	throughputBleached, statsBleached := measureBulkTransfer(t, simnet.LinkSettings{Bandwidth: bandwidth, DualPI2: true}, rtt, false)
+	throughput, stats := measureBulkTransfer(t, simnet.LinkSettings{Bandwidth: bandwidth, DualPI2: true}, rtt, true, quic.CongestionControlPrague)
+	throughputBleached, statsBleached := measureBulkTransfer(t, simnet.LinkSettings{Bandwidth: bandwidth, DualPI2: true}, rtt, false, quic.CongestionControlPrague)
 	t.Logf("Prague: %.2f Mbit/s, %d packets lost, smoothed RTT %s",
 		throughput/1e6, stats.PacketsLost, stats.SmoothedRTT)
 	t.Logf("Prague, ECN bleached: %.2f Mbit/s, %d packets lost, smoothed RTT %s",
@@ -76,9 +75,10 @@ func TestCongestionControlPrague(t *testing.T) {
 	require.Less(t, throughputBleached, 1.1*bandwidth)
 }
 
-// measureBulkTransfer sends 10 MB over a link with the given uplink settings.
+// measureBulkTransfer sends 10 MB over a link with the given uplink settings,
+// using the given congestion control algorithm on the sender.
 // It returns the throughput in bits per second, and the sender's connection stats.
-func measureBulkTransfer(t *testing.T, uplink simnet.LinkSettings, rtt time.Duration, ecn bool) (throughput float64, stats quic.ConnectionStats) {
+func measureBulkTransfer(t *testing.T, uplink simnet.LinkSettings, rtt time.Duration, ecn bool, cc quic.CongestionControlAlgorithm) (throughput float64, stats quic.ConnectionStats) {
 	const size = 10 << 20
 
 	synctest.Test(t, func(t *testing.T) {
@@ -109,7 +109,7 @@ func measureBulkTransfer(t *testing.T, uplink simnet.LinkSettings, rtt time.Dura
 		require.NoError(t, err)
 		defer ln.Close()
 
-		conn, err := quic.Dial(context.Background(), clientConn, ln.Addr(), getTLSClientConfig(), getQuicConfig(nil))
+		conn, err := quic.Dial(context.Background(), clientConn, ln.Addr(), getTLSClientConfig(), getQuicConfig(&quic.Config{CongestionControl: cc}))
 		require.NoError(t, err)
 		defer conn.CloseWithError(0, "")
 		sconn, err := ln.Accept(context.Background())
