@@ -17,11 +17,11 @@ var generateConnectionIDForInitial = protocol.GenerateConnectionIDForInitial
 // When the QUIC connection is closed, this UDP connection is closed.
 // See [Dial] for more details.
 func DialAddr(ctx context.Context, addr string, tlsConf *tls.Config, conf *Config) (*Conn, error) {
-	udpConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+	udpAddr, err := net.ResolveUDPAddr("udp", addr)
 	if err != nil {
 		return nil, err
 	}
-	udpAddr, err := net.ResolveUDPAddr("udp", addr)
+	udpConn, err := listenUDPFor(udpAddr)
 	if err != nil {
 		return nil, err
 	}
@@ -40,11 +40,11 @@ func DialAddr(ctx context.Context, addr string, tlsConf *tls.Config, conf *Confi
 // DialAddrEarly establishes a new 0-RTT QUIC connection to a server.
 // See [DialAddr] for more details.
 func DialAddrEarly(ctx context.Context, addr string, tlsConf *tls.Config, conf *Config) (*Conn, error) {
-	udpConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+	udpAddr, err := net.ResolveUDPAddr("udp", addr)
 	if err != nil {
 		return nil, err
 	}
-	udpAddr, err := net.ResolveUDPAddr("udp", addr)
+	udpConn, err := listenUDPFor(udpAddr)
 	if err != nil {
 		return nil, err
 	}
@@ -58,6 +58,17 @@ func DialAddrEarly(ctx context.Context, addr string, tlsConf *tls.Config, conf *
 		return nil, err
 	}
 	return conn, nil
+}
+
+// listenUDPFor creates a UDP socket of the same address family as addr.
+// On macOS, a dual-stack socket can be assigned a port that an IPv4 socket has already
+// bound to a specific address (e.g. 127.0.0.1). Packets sent to that address and port
+// are then delivered to the other socket.
+func listenUDPFor(addr *net.UDPAddr) (*net.UDPConn, error) {
+	if addr.IP.To4() != nil {
+		return net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+	}
+	return net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6unspecified})
 }
 
 // DialEarly establishes a new 0-RTT QUIC connection to a server using a [net.PacketConn].

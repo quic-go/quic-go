@@ -56,6 +56,18 @@ func TestDial(t *testing.T) {
 	})
 }
 
+func TestListenUDPFor(t *testing.T) {
+	conn4, err := listenUDPFor(&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 443})
+	require.NoError(t, err)
+	defer conn4.Close()
+	require.NotNil(t, conn4.LocalAddr().(*net.UDPAddr).IP.To4())
+
+	conn6, err := listenUDPFor(&net.UDPAddr{IP: net.IPv6loopback, Port: 443})
+	require.NoError(t, err)
+	defer conn6.Close()
+	require.Nil(t, conn6.LocalAddr().(*net.UDPAddr).IP.To4())
+}
+
 func testDial(t *testing.T,
 	dialFn func(context.Context, net.Addr) error,
 	shouldCloseConn bool,
