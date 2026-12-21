@@ -740,11 +740,12 @@ func (h *sentPacketHandler) getLossTimeAndSpace() (monotime.Time, protocol.Encry
 }
 
 func (h *sentPacketHandler) getScaledPTO(includeMaxAckDelay bool) time.Duration {
-	pto := h.rttStats.PTO(includeMaxAckDelay) << h.ptoCount
-	if pto > maxPTODuration || pto <= 0 {
+	pto := h.rttStats.PTO(includeMaxAckDelay)
+	// checking before shifting prevents an overflow
+	if pto > maxPTODuration>>h.ptoCount {
 		return maxPTODuration
 	}
-	return pto
+	return pto << h.ptoCount
 }
 
 // same logic as getLossTimeAndSpace, but for lastAckElicitingPacketTime instead of lossTime
