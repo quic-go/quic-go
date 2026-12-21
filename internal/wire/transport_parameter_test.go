@@ -465,15 +465,15 @@ func TestTransportParameterErrors(t *testing.T) {
 			name: "huge min ack delay value",
 			data: func() []byte {
 				b := quicvarint.Append(nil, uint64(minAckDelayParameterID))
-				b = quicvarint.Append(b, uint64(quicvarint.Len(quicvarint.Max)))
-				b = quicvarint.Append(b, quicvarint.Max)
+				b = quicvarint.Append(b, uint64(quicvarint.Len(18446744073709552)))
+				b = quicvarint.Append(b, 18446744073709552) // wraps to 384ns when converted to nanoseconds
 				b = quicvarint.Append(b, uint64(maxAckDelayParameterID))
 				b = quicvarint.Append(b, uint64(quicvarint.Len(42)))
 				b = quicvarint.Append(b, 42) // 42 microseconds
 				return appendInitialSourceConnectionID(b)
 			}(),
 			perspective:    protocol.PerspectiveClient,
-			expectedErrMsg: "min_ack_delay (2562047h47m16.854775807s) is greater than max_ack_delay (42ms)",
+			expectedErrMsg: "invalid value for min_ack_delay: 18446744073709552µs (maximum 16383000µs)",
 		},
 		{
 			name:           "version_information too short",
@@ -1151,7 +1151,7 @@ func fuzzTransportParameters(t *testing.T, data []byte, sentBy protocol.Perspect
 	if err := tp2.Unmarshal(tp.Marshal(sentBy), sentBy); err != nil {
 		t.Fatalf("error unmarshaling re-marshaled transport parameters: %s", err)
 	}
-	checkTransportParameterInvariants(t, tp2, sentBy)
+	require.Equal(t, tp, tp2)
 }
 
 func fuzzTransportParametersSessionTicket(t *testing.T, data []byte) {
