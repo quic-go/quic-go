@@ -533,7 +533,7 @@ func (s *ReceiveStream) takeReceiveFinalSizeCallback() (int64, func(int64)) {
 	return int64(s.finalOffset), callback
 }
 
-func (s *ReceiveStream) getControlFrame(now monotime.Time) (_ ackhandler.Frame, ok, hasMore bool) {
+func (s *ReceiveStream) getControlFrame(maxLen protocol.ByteCount, now monotime.Time, v protocol.Version) (_ ackhandler.Frame, ok, hasMore bool) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 
@@ -550,22 +550,24 @@ func (s *ReceiveStream) getControlFrame(now monotime.Time) (_ ackhandler.Frame, 
 		return ackhandler.Frame{}, false, false
 	}
 	if s.queuedStopSending {
+		f := &wire.StopSendingFrame{StreamID: s.streamID, ErrorCode: s.cancelErr.ErrorCode}
+		if f.Length(v) > maxLen {
+			return ackhandler.Frame{}, false, true
+		}
 		s.queuedStopSending = false
-		return ackhandler.Frame{
-			Frame:   &wire.StopSendingFrame{StreamID: s.streamID, ErrorCode: s.cancelErr.ErrorCode},
-			Handler: (*receiveStreamStopSendingHandler)(s),
-		}, true, s.queuedMaxStreamData
+		return ackhandler.Frame{Frame: f, Handler: (*receiveStreamStopSendingHandler)(s)}, true, s.queuedMaxStreamData
 	}
 
-	s.queuedMaxStreamData = false
 	offset := s.flowController.GetWindowUpdate(now)
-	if offset == 0 { // retransmission of a lost MAX_STREAM_DATA frame
+	if offset == 0 { // retransmission of a lost MAX_STREAM_DATA frame, or a frame that didn't fit before
 		offset = s.flowController.ReceiveWindow()
 	}
-	return ackhandler.Frame{
-		Frame:   &wire.MaxStreamDataFrame{StreamID: s.streamID, MaximumStreamData: offset},
-		Handler: (*receiveStreamMaxStreamDataHandler)(s),
-	}, true, false
+	f := &wire.MaxStreamDataFrame{StreamID: s.streamID, MaximumStreamData: offset}
+	if f.Length(v) > maxLen {
+		return ackhandler.Frame{}, false, true
+	}
+	s.queuedMaxStreamData = false
+	return ackhandler.Frame{Frame: f, Handler: (*receiveStreamMaxStreamDataHandler)(s)}, true, false
 }
 
 // SetReadDeadline sets the deadline for future [ReceiveStream.Read] calls and

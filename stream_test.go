@@ -59,12 +59,12 @@ func TestStreamResetStreamAtFlowControl(t *testing.T) {
 	str.SetReliableBoundary()
 	str.CancelWrite(42)
 	// the Final Size would exceed the flow control limit
-	_, ok, hasMore := str.getControlFrame(monotime.Now())
+	_, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.False(t, ok)
 	require.True(t, hasMore)
 
 	str.updateSendWindow(6)
-	cf, ok, _ := str.getControlFrame(monotime.Now())
+	cf, ok, _ := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.True(t, ok)
 	require.Equal(t, &wire.ResetStreamFrame{StreamID: 1337, FinalSize: 6, ErrorCode: 42, ReliableSize: 6}, cf.Frame)
 }

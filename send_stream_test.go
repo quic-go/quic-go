@@ -488,7 +488,7 @@ func TestSendStreamResetFinalSizeIncludesReservedData(t *testing.T) {
 
 			mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
 			tc.reset(str)
-			cf, ok, hasMore := str.getControlFrame(monotime.Now())
+			cf, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 			require.True(t, ok)
 			require.False(t, hasMore)
 			require.Equal(t, &wire.ResetStreamFrame{StreamID: streamID, FinalSize: 100, ErrorCode: 42}, cf.Frame)
@@ -544,7 +544,7 @@ func TestSendStreamSetReliableBoundaryAfterTryWriteAll(t *testing.T) {
 
 	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
 	str.CancelWrite(42)
-	cf, ok, hasMore := str.getControlFrame(monotime.Now())
+	cf, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.True(t, ok)
 	require.False(t, hasMore)
 	require.Equal(t, &wire.ResetStreamFrame{StreamID: streamID, FinalSize: 100, ErrorCode: 42, ReliableSize: 100}, cf.Frame)
@@ -909,7 +909,7 @@ func TestSendStreamFlowControlBlocked(t *testing.T) {
 	// a lost frame is sent again while the stream is blocked on the same limit
 	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
 	blocked.Handler.OnLost(blocked.Frame)
-	cf, ok, _ := str.getControlFrame(monotime.Now())
+	cf, ok, _ := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.True(t, ok)
 	require.Equal(t, blocked, cf)
 	// once the peer increases the limit, neither a queued nor a lost frame is sent again
@@ -927,7 +927,7 @@ func TestSendStreamFlowControlBlocked(t *testing.T) {
 	require.Nil(t, blocked.Frame)
 	require.Equal(t, sendStateIdle, state)
 
-	_, ok, hasMore := str.getControlFrame(monotime.Now())
+	_, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.False(t, ok)
 	require.False(t, hasMore)
 }
@@ -946,10 +946,13 @@ func TestSendStreamFlowControlBlockedFrameTooLarge(t *testing.T) {
 	frame, blocked, _ := str.popStreamFrame(expectedFrameHeaderLen(streamID, 0)+3, protocol.Version1)
 	require.Equal(t, []byte("foo"), frame.Frame.Data)
 	require.Nil(t, blocked.Frame)
-	cf, ok, _ := str.getControlFrame(monotime.Now())
+	_, ok, hasMore := str.getControlFrame(1, monotime.Now(), protocol.Version1)
+	require.False(t, ok) // the frame doesn't fit
+	require.True(t, hasMore)
+	cf, ok, _ := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.True(t, ok)
 	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 3}, cf.Frame)
-	_, ok, _ = str.getControlFrame(monotime.Now())
+	_, ok, _ = str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.False(t, ok)
 }
 
@@ -1005,7 +1008,7 @@ func TestSendStreamCloseForShutdown(t *testing.T) {
 
 		// STOP_SENDING frames are ignored
 		str.handleStopSendingFrame(&wire.StopSendingFrame{StreamID: streamID, ErrorCode: 1337})
-		_, ok, hasMore := str.getControlFrame(monotime.Now())
+		_, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 		require.False(t, ok)
 		require.False(t, hasMore)
 
@@ -1085,7 +1088,7 @@ func TestSendStreamCancellation(t *testing.T) {
 		str.CancelWrite(1234)
 		require.True(t, mockCtrl.Satisfied())
 
-		cf, ok, hasMore := str.getControlFrame(monotime.Now())
+		cf, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 		require.True(t, ok)
 		// only the "foo" was sent out, so the final size is 3
 		require.Equal(t, &wire.ResetStreamFrame{StreamID: streamID, FinalSize: 3, ErrorCode: 1234}, cf.Frame)
@@ -1101,7 +1104,7 @@ func TestSendStreamCancellation(t *testing.T) {
 
 		// duplicate calls to CancelWrite don't do anything
 		str.CancelWrite(1234)
-		_, ok, _ = str.getControlFrame(monotime.Now())
+		_, ok, _ = str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 		require.False(t, ok)
 
 		synctest.Wait()
@@ -1183,7 +1186,7 @@ func TestSendStreamCancellationAfterClose(t *testing.T) {
 	require.Nil(t, frame.Frame)
 	require.Equal(t, sendStateIdle, state)
 
-	cf, ok, hasMore := str.getControlFrame(monotime.Now())
+	cf, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.True(t, ok)
 	require.Equal(t, &wire.ResetStreamFrame{StreamID: streamID, FinalSize: 0, ErrorCode: 1337}, cf.Frame)
 	require.False(t, hasMore)
@@ -1225,7 +1228,7 @@ func testSendStreamCancellationStreamRetransmission(t *testing.T, remote bool) {
 	} else {
 		str.CancelWrite(1337)
 	}
-	cf, ok, hasMore := str.getControlFrame(monotime.Now())
+	cf, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.True(t, ok)
 	require.IsType(t, &wire.ResetStreamFrame{}, cf.Frame)
 	require.False(t, hasMore)
@@ -1260,7 +1263,7 @@ func TestSendStreamCancellationResetStreamRetransmission(t *testing.T) {
 	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
 	str.CancelWrite(1337)
 
-	f1, ok, hasMore := str.getControlFrame(monotime.Now())
+	f1, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.True(t, ok)
 	require.Equal(t, &wire.ResetStreamFrame{StreamID: streamID, FinalSize: 0, ErrorCode: 1337}, f1.Frame)
 	require.False(t, hasMore)
@@ -1270,7 +1273,7 @@ func TestSendStreamCancellationResetStreamRetransmission(t *testing.T) {
 	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
 	f1.Handler.OnLost(f1.Frame)
 	// get the retransmission
-	f2, ok, hasMore := str.getControlFrame(monotime.Now())
+	f2, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.True(t, ok)
 	require.Equal(t, &wire.ResetStreamFrame{StreamID: streamID, FinalSize: 0, ErrorCode: 1337}, f2.Frame)
 	require.False(t, hasMore)
@@ -1310,7 +1313,7 @@ func testSendStreamStopSendingAfterWrite(t *testing.T, completeBy string) {
 	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
 	str.handleStopSendingFrame(&wire.StopSendingFrame{StreamID: streamID, ErrorCode: 1337})
 
-	cf, ok, hasMore := str.getControlFrame(monotime.Now())
+	cf, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.True(t, ok)
 	require.Equal(t, &wire.ResetStreamFrame{StreamID: streamID, FinalSize: 6, ErrorCode: 1337}, cf.Frame)
 	require.False(t, hasMore)
@@ -1336,7 +1339,7 @@ func testSendStreamStopSendingAfterWrite(t *testing.T, completeBy string) {
 	require.ErrorIs(t, err, &StreamError{StreamID: streamID, ErrorCode: 1337, Remote: true})
 	frame, _, _ = str.popStreamFrame(protocol.MaxByteCount, protocol.Version1)
 	require.Nil(t, frame.Frame)
-	_, ok, _ = str.getControlFrame(monotime.Now())
+	_, ok, _ = str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.False(t, ok)
 }
 
@@ -1375,14 +1378,14 @@ func TestSendStreamStopSendingDuringWrite(t *testing.T) {
 			t.Fatal("write should have returned")
 		}
 
-		cf, ok, hasMore := str.getControlFrame(monotime.Now())
+		cf, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 		require.True(t, ok)
 		require.Equal(t, &wire.ResetStreamFrame{StreamID: streamID, FinalSize: 3, ErrorCode: 1337}, cf.Frame)
 		require.False(t, hasMore)
 
 		// receiving another STOP_SENDING frame has no effect
 		str.handleStopSendingFrame(&wire.StopSendingFrame{StreamID: streamID, ErrorCode: 1234})
-		_, ok, hasMore = str.getControlFrame(monotime.Now())
+		_, ok, hasMore = str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 		require.False(t, ok)
 		require.False(t, hasMore)
 
@@ -1402,7 +1405,7 @@ func TestSendStreamStopSendingDuringWrite(t *testing.T) {
 		_, err = (&writerWithTimeout{Writer: str, Timeout: time.Second}).Write([]byte("foobar"))
 		// error code and remote flag are unchanged
 		require.ErrorIs(t, err, &StreamError{StreamID: streamID, ErrorCode: 1337, Remote: true})
-		_, ok, _ = str.getControlFrame(monotime.Now())
+		_, ok, _ = str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 		require.False(t, ok)
 
 		// Close has no effect
@@ -1640,9 +1643,13 @@ func TestSendStreamResetStreamAtCancelBeforeSend(t *testing.T) {
 
 	mockSender.EXPECT().onHasStreamControlFrame(protocol.StreamID(1337), str)
 	str.CancelWrite(1337)
-	cf, ok, hasMore := str.getControlFrame(monotime.Now())
+	resetStreamAt := &wire.ResetStreamFrame{StreamID: 1337, FinalSize: 9, ErrorCode: 1337, ReliableSize: 6}
+	_, ok, hasMore := str.getControlFrame(resetStreamAt.Length(protocol.Version1)-1, monotime.Now(), protocol.Version1)
+	require.False(t, ok) // the frame doesn't fit
+	require.True(t, hasMore)
+	cf, ok, hasMore := str.getControlFrame(resetStreamAt.Length(protocol.Version1), monotime.Now(), protocol.Version1)
 	require.True(t, ok)
-	require.Equal(t, &wire.ResetStreamFrame{StreamID: 1337, FinalSize: 9, ErrorCode: 1337, ReliableSize: 6}, cf.Frame)
+	require.Equal(t, resetStreamAt, cf.Frame)
 	require.False(t, hasMore)
 	require.True(t, mockCtrl.Satisfied())
 
@@ -1695,7 +1702,7 @@ func TestSendStreamResetStreamAtEnabledAfterCancel(t *testing.T) {
 	str.SetReliableBoundary()
 	mockSender.EXPECT().onHasStreamControlFrame(protocol.StreamID(1337), str)
 	str.CancelWrite(1337)
-	cf, ok, _ := str.getControlFrame(monotime.Now())
+	cf, ok, _ := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.True(t, ok)
 
 	// the server enables RESET_STREAM_AT after 0-RTT
@@ -1728,7 +1735,7 @@ func TestSendStreamResetStreamAtCancelAfterSend(t *testing.T) {
 
 	mockSender.EXPECT().onHasStreamControlFrame(protocol.StreamID(1337), str)
 	str.CancelWrite(42)
-	cf, ok, hasMore := str.getControlFrame(monotime.Now())
+	cf, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.True(t, ok)
 	require.Equal(t, &wire.ResetStreamFrame{StreamID: 1337, FinalSize: 9, ErrorCode: 42, ReliableSize: 6}, cf.Frame)
 	require.False(t, hasMore)
@@ -1830,7 +1837,7 @@ func TestSendStreamResetStreamAtRetransmissions(t *testing.T) {
 	// but f3 and the data in the buffer should not.
 	mockSender.EXPECT().onHasStreamControlFrame(protocol.StreamID(1337), str)
 	str.CancelWrite(42)
-	cf, ok, hasMore := str.getControlFrame(monotime.Now())
+	cf, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.True(t, ok)
 	require.Equal(t, &wire.ResetStreamFrame{StreamID: 1337, FinalSize: 22, ErrorCode: 42, ReliableSize: 10}, cf.Frame)
 	require.False(t, hasMore)
@@ -1893,7 +1900,7 @@ func TestSendStreamResetStreamAtStopSendingBeforeCancelation(t *testing.T) {
 	str.SetReliableBoundary()
 	f.Handler.OnAcked(f.Frame)
 
-	cf, ok, hasMore := str.getControlFrame(monotime.Now())
+	cf, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.True(t, ok)
 	// Since the peer reset the stream, the resulting RESET_STREAM frame has a reliable size of 0
 	require.Equal(t, &wire.ResetStreamFrame{StreamID: 1337, FinalSize: 9, ErrorCode: 42, ReliableSize: 0}, cf.Frame)
@@ -1941,7 +1948,7 @@ func testSendStreamResetStreamAtStopSendingAfterCancelation(t *testing.T, loseRe
 	// Canceling the stream results in a RESET_STREAM_AT frame.
 	mockSender.EXPECT().onHasStreamControlFrame(protocol.StreamID(1337), str)
 	str.CancelWrite(42)
-	cf1, ok, hasMore := str.getControlFrame(monotime.Now())
+	cf1, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.True(t, ok)
 	require.Equal(t, &wire.ResetStreamFrame{StreamID: 1337, FinalSize: 12, ErrorCode: 42, ReliableSize: 6}, cf1.Frame)
 	require.False(t, hasMore)
@@ -1950,7 +1957,7 @@ func testSendStreamResetStreamAtStopSendingAfterCancelation(t *testing.T, loseRe
 	// effectively reducing the reliable size to 0.
 	mockSender.EXPECT().onHasStreamControlFrame(protocol.StreamID(1337), str)
 	str.handleStopSendingFrame(&wire.StopSendingFrame{StreamID: 1337, ErrorCode: 1234})
-	cf2, ok, hasMore := str.getControlFrame(monotime.Now())
+	cf2, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.True(t, ok)
 	// Since the peer reset the stream, the resulting RESET_STREAM frame has a reliable size of 0.
 	// The error code is still the one used for the CancelWrite call.
@@ -1966,13 +1973,13 @@ func testSendStreamResetStreamAtStopSendingAfterCancelation(t *testing.T, loseRe
 		// the RESET_STREAM frame still needs to be transmitted reliably
 		cf1.Handler.OnAcked(cf1.Frame)
 	}
-	_, ok, _ = str.getControlFrame(monotime.Now())
+	_, ok, _ = str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.False(t, ok)
 
 	// but when the RESET_STREAM frame is lost, it needs to be retransmitted
 	mockSender.EXPECT().onHasStreamControlFrame(protocol.StreamID(1337), str)
 	cf2.Handler.OnLost(cf2.Frame)
-	cf3, ok, _ := str.getControlFrame(monotime.Now())
+	cf3, ok, _ := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.True(t, ok)
 	require.Equal(t, cf2, cf3)
 
@@ -2071,7 +2078,7 @@ func TestSendStreamResetStreamAtRandomized(t *testing.T) {
 			t.Fatal("stream should have completed")
 		}
 		var dequeuedFrame bool
-		cf, ok, _ := str.getControlFrame(monotime.Now())
+		cf, ok, _ := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 		if ok {
 			dequeuedFrame = true
 			frameQueue = append(frameQueue, cf)
