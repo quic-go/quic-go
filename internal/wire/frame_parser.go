@@ -180,6 +180,10 @@ func (p *FrameParser) ParseLessCommonFrame(frameType FrameType, data []byte, v p
 		err = errUnknownFrameType
 	}
 	if err != nil {
+		// some frames require a different error code for invalid values
+		if _, ok := errors.AsType[*qerr.TransportError](err); ok {
+			return frame, l, err
+		}
 		return frame, l, &qerr.TransportError{
 			ErrorCode:    qerr.FrameEncodingError,
 			FrameType:    uint64(frameType),
