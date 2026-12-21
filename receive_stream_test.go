@@ -13,6 +13,7 @@ import (
 	"github.com/quic-go/quic-go/internal/protocol"
 	"github.com/quic-go/quic-go/internal/utils"
 	"github.com/quic-go/quic-go/internal/wire"
+	"github.com/quic-go/quic-go/quicvarint"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -681,6 +682,7 @@ func TestReceiveStreamCancellation(t *testing.T) {
 
 		synctest.Wait()
 
+		require.Panics(t, func() { str.CancelRead(quicvarint.Max + 1) })
 		str.CancelRead(1234)
 		// this queues a STOP_SENDING frame
 		f, ok, hasMore := str.getControlFrame(monotime.Now())

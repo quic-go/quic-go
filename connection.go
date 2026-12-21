@@ -26,6 +26,7 @@ import (
 	"github.com/quic-go/quic-go/internal/wire"
 	"github.com/quic-go/quic-go/qlog"
 	"github.com/quic-go/quic-go/qlogwriter"
+	"github.com/quic-go/quic-go/quicvarint"
 )
 
 type unpacker interface {
@@ -2302,6 +2303,9 @@ func (c *Conn) destroyImpl(e error) {
 // CloseWithError closes the connection with an error.
 // The error string will be sent to the peer.
 func (c *Conn) CloseWithError(code ApplicationErrorCode, desc string) error {
+	if code > quicvarint.Max {
+		panic("quic: error code larger than 2^62-1")
+	}
 	c.closeLocal(&qerr.ApplicationError{
 		ErrorCode:    code,
 		ErrorMessage: desc,

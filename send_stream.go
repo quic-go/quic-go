@@ -11,6 +11,7 @@ import (
 	"github.com/quic-go/quic-go/internal/monotime"
 	"github.com/quic-go/quic-go/internal/protocol"
 	"github.com/quic-go/quic-go/internal/wire"
+	"github.com/quic-go/quic-go/quicvarint"
 )
 
 const defaultUrgency = 3
@@ -697,6 +698,9 @@ func (s *SendStream) returnFramesToPool() {
 // When called after [SendStream.Close], it aborts reliable delivery of outstanding stream data.
 // Note that there is no guarantee if the peer will receive the FIN or the cancellation error first.
 func (s *SendStream) CancelWrite(errorCode StreamErrorCode) {
+	if errorCode > quicvarint.Max {
+		panic("quic: error code larger than 2^62-1")
+	}
 	s.mutex.Lock()
 	if s.shutdownErr != nil {
 		s.mutex.Unlock()

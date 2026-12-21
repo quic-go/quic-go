@@ -28,6 +28,7 @@ import (
 	"github.com/quic-go/quic-go/internal/wire"
 	"github.com/quic-go/quic-go/qlog"
 	"github.com/quic-go/quic-go/qlogwriter"
+	"github.com/quic-go/quic-go/quicvarint"
 	"github.com/quic-go/quic-go/testutils/events"
 
 	"github.com/stretchr/testify/assert"
@@ -377,6 +378,7 @@ func testConnectionClose(t *testing.T, useApplicationClose bool, expectedErr err
 		// further calls to CloseWithError don't do anything
 		tc.conn.CloseWithError(42, "another error")
 		require.Empty(t, eventRecorder.Events(qlog.ConnectionClosed{}))
+		require.Panics(t, func() { tc.conn.CloseWithError(quicvarint.Max+1, "") })
 	})
 }
 
