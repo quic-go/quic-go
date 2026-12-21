@@ -112,6 +112,11 @@ func testServerSettings(t *testing.T, enableDatagrams bool, other map[uint64]uin
 	require.Equal(t, settingsFrame.Other, other)
 }
 
+func TestServerInvalidSettings(t *testing.T) {
+	s := &Server{AdditionalSettings: map[uint64]uint64{quicvarint.Max + 1: 1}}
+	require.PanicsWithValue(t, "http3: setting larger than 2^62-1", func() { s.ServeListener(nil) })
+}
+
 func TestServerRequestHandling(t *testing.T) {
 	t.Run("200 with an empty handler", func(t *testing.T) {
 		var eventRecorder events.Recorder

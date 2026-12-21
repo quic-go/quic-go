@@ -301,6 +301,8 @@ func (s *Server) ServeQUICConn(conn *quic.Conn) error {
 // ServeListener always returns a non-nil error. After [Server.Shutdown] or [Server.Close],
 // it returns [http.ErrServerClosed].
 func (s *Server) ServeListener(ln QUICListener) error {
+	// The SETTINGS frame is only sent once a connection is accepted.
+	validateSettings(s.MaxHeaderBytes, s.AdditionalSettings)
 	s.mutex.Lock()
 	if err := s.addListener(&ln, false); err != nil {
 		s.mutex.Unlock()
