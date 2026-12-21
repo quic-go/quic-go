@@ -71,6 +71,9 @@ func (t FrameType) isAllowedAtEncLevel(encLevel protocol.EncryptionLevel) bool {
 		switch t {
 		case FrameTypeCrypto, FrameTypeAck, FrameTypeAckECN, FrameTypeNewToken, FrameTypePathResponse, FrameTypeRetireConnectionID, FrameTypeHandshakeDone:
 			return false
+		// min_ack_delay isn't remembered for 0-RTT (Section 3 of draft-ietf-quic-ack-frequency)
+		case FrameTypeAckFrequency, FrameTypeImmediateAck:
+			return false
 		default:
 			return true
 		}
