@@ -253,9 +253,8 @@ func (s *Stream) SetDeadline(t time.Time) error {
 	return nil
 }
 
-// CloseForShutdown closes a stream abruptly.
-// It makes Read and Write unblock (and return the error) immediately.
-// The peer will NOT be informed about this: the stream is closed without sending a FIN or RST.
+// closeForShutdown makes Write unblock and return err, and Read too, unless all data was received.
+// The peer is not informed.
 func (s *Stream) closeForShutdown(err error) {
 	s.sendStr.closeForShutdown(err)
 	s.receiveStr.closeForShutdown(err)

@@ -275,6 +275,11 @@ func (s *ReceiveStream) isRemoteCancellationEffective() bool {
 	return s.cancelledRemotely && s.readPos >= s.reliableSize
 }
 
+// allDataReceived returns whether the FIN and all data before it were received.
+func (s *ReceiveStream) allDataReceived() bool {
+	return !s.cancelledRemotely && s.finalOffset != protocol.MaxByteCount && s.frameQueue.ReceivedUpTo(s.finalOffset)
+}
+
 // Peek fills b with stream data, without consuming the stream data.
 // It blocks until len(b) bytes are available, or an error occurs.
 // It respects the stream deadline set by [ReceiveStream.SetReadDeadline].
@@ -499,6 +504,10 @@ func (s *ReceiveStream) handleResetStreamFrameImpl(frame *wire.ResetStreamFrame,
 	if err := s.flowController.UpdateHighestReceived(frame.FinalSize, true, now); err != nil {
 		return err
 	}
+	// RFC 9000 Section 3.2: a RESET_STREAM can be ignored once all data was received.
+	if s.allDataReceived() {
+		return nil
+	}
 	s.finalOffset = frame.FinalSize
 
 	// senders are allowed to reduce the reliable size, but frames might have been reordered
@@ -579,12 +588,13 @@ func (s *ReceiveStream) SetReadDeadline(t time.Time) error {
 	return nil
 }
 
-// CloseForShutdown closes a stream abruptly.
-// It makes Read unblock (and return the error) immediately.
-// The peer will NOT be informed about this: the stream is closed without sending a FIN or RESET.
+// closeForShutdown makes Read unblock and return err, unless all data was received.
+// The peer is not informed.
 func (s *ReceiveStream) closeForShutdown(err error) {
 	s.mutex.Lock()
-	s.closeForShutdownErr = err
+	if !s.allDataReceived() {
+		s.closeForShutdownErr = err
+	}
 	s.receiveFinalSizeCallback = nil
 	s.mutex.Unlock()
 	s.signalRead()
