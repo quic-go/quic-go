@@ -37,12 +37,13 @@ func parseAckFrame(frame *AckFrame, b []byte, typ FrameType, ackDelayExponent ui
 	}
 	b = b[l:]
 
-	delayTime := time.Duration(delay*1<<ackDelayExponent) * time.Microsecond
-	if delayTime < 0 {
-		// If the delay time overflows, set it to the maximum encode-able value.
-		delayTime = time.Duration(math.MaxInt64)
+	// the ACK Delay is encoded in units of 2^ackDelayExponent microseconds
+	unit := time.Microsecond << ackDelayExponent
+	if delay > uint64(math.MaxInt64/unit) {
+		frame.DelayTime = math.MaxInt64
+	} else {
+		frame.DelayTime = time.Duration(delay) * unit
 	}
-	frame.DelayTime = delayTime
 
 	numBlocks, l, err := quicvarint.Parse(b)
 	if err != nil {

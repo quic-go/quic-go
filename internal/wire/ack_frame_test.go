@@ -127,16 +127,19 @@ func TestParseACKUseAckDelayExponent(t *testing.T) {
 }
 
 func TestParseACKHandleDelayTimeOverflow(t *testing.T) {
-	data := encodeVarInt(100)                              // largest acked
-	data = append(data, encodeVarInt(math.MaxUint64/5)...) // delay
-	data = append(data, encodeVarInt(0)...)                // num blocks
-	data = append(data, encodeVarInt(0)...)                // first ack block
-	var frame AckFrame
-	_, err := parseAckFrame(&frame, data, FrameTypeAck, protocol.AckDelayExponent, protocol.Version1)
-	require.NoError(t, err)
-	require.Greater(t, frame.DelayTime, time.Duration(0))
-	// The maximum encodable duration is ~292 years.
-	require.InDelta(t, 292*365*24, frame.DelayTime.Hours(), 365*24)
+	for _, delay := range []uint64{
+		math.MaxUint64 / 5,
+		2305843009213694, // wraps to 384ns when converted to nanoseconds
+	} {
+		data := encodeVarInt(100)                   // largest acked
+		data = append(data, encodeVarInt(delay)...) // delay
+		data = append(data, encodeVarInt(0)...)     // num blocks
+		data = append(data, encodeVarInt(0)...)     // first ack block
+		var frame AckFrame
+		_, err := parseAckFrame(&frame, data, FrameTypeAck, protocol.AckDelayExponent, protocol.Version1)
+		require.NoError(t, err)
+		require.Equal(t, time.Duration(math.MaxInt64), frame.DelayTime)
+	}
 }
 
 func TestParseACKErrorOnEOF(t *testing.T) {
