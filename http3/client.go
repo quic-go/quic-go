@@ -82,6 +82,8 @@ func newClientConn(
 	disableCompression bool,
 	logger *slog.Logger,
 ) *ClientConn {
+	// The SETTINGS frame is sent asynchronously.
+	validateSettings(maxResponseHeaderBytes, additionalSettings)
 	var qlogger qlogwriter.Recorder
 	if qlogTrace := conn.QlogTrace(); qlogTrace != nil {
 		qlogger = qlogTrace.AddProducer()

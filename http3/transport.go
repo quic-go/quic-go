@@ -196,6 +196,9 @@ func (t *Transport) RoundTripOpt(req *http.Request, opt RoundTripOpt) (*http.Res
 }
 
 func (t *Transport) roundTripOpt(req *http.Request, opt RoundTripOpt) (*http.Response, error) {
+	// The SETTINGS frame is only sent after dialing, so check the settings here.
+	// Not in init, since a panic would leave the Transport half-initialized.
+	validateSettings(t.MaxResponseHeaderBytes, t.AdditionalSettings)
 	t.initOnce.Do(func() { t.initErr = t.init() })
 	if t.initErr != nil {
 		return nil, t.initErr
