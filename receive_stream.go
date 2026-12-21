@@ -11,6 +11,7 @@ import (
 	"github.com/quic-go/quic-go/internal/protocol"
 	"github.com/quic-go/quic-go/internal/qerr"
 	"github.com/quic-go/quic-go/internal/wire"
+	"github.com/quic-go/quic-go/quicvarint"
 )
 
 // A ReceiveStream is a unidirectional Receive Stream.
@@ -405,6 +406,9 @@ func (s *ReceiveStream) dequeueNextFrame() {
 // [ReceiveStream.Read] will unblock immediately, and future calls to it will fail.
 // When called multiple times or after [ReceiveStream.Read] returns [io.EOF], it is a no-op.
 func (s *ReceiveStream) CancelRead(errorCode StreamErrorCode) {
+	if errorCode > quicvarint.Max {
+		panic("quic: error code larger than 2^62-1")
+	}
 	s.mutex.Lock()
 	queuedNewControlFrame := s.cancelReadImpl(errorCode)
 	completed := s.isNewlyCompleted()

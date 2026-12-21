@@ -20,6 +20,7 @@ import (
 	"github.com/quic-go/quic-go/internal/monotime"
 	"github.com/quic-go/quic-go/internal/protocol"
 	"github.com/quic-go/quic-go/internal/wire"
+	"github.com/quic-go/quic-go/quicvarint"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1082,6 +1083,7 @@ func TestSendStreamCancellation(t *testing.T) {
 
 		// cancel the stream
 		mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
+		require.Panics(t, func() { str.CancelWrite(quicvarint.Max + 1) })
 		str.CancelWrite(1234)
 		require.True(t, mockCtrl.Satisfied())
 
