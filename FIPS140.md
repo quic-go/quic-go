@@ -14,11 +14,11 @@ The main quic-go-specific FIPS-relevant operations are the AEADs protecting Hand
 
 AES-GCM packet protection AEADs are constructed through the Go standard library's TLS 1.3 AES-GCM implementation. Today this uses `go:linkname` to call the unexported `crypto/tls.aeadAESGCMTLS13`, because the standard library does not yet expose a QUIC-specific constructor; see [golang/go#79219](https://github.com/golang/go/issues/79219).
 
-ChaCha20-Poly1305 is not used in Go's FIPS 140-3 mode. `crypto/tls` avoids that cipher suite during negotiation, and quic-go additionally guards its internal ChaCha20-Poly1305 path when FIPS 140-3 mode is enabled.
+ChaCha20-Poly1305 is not negotiated by `crypto/tls` under Go's default FIPS 140-3 TLS restrictions, and quic-go additionally guards its internal ChaCha20-Poly1305 path when strict FIPS 140-3 enforcement (`GODEBUG=fips140=only`, `fips140.Enforced()`) is active.
 
 ### Header protection
 
-For Handshake, 0-RTT, and 1-RTT packets protected with AES cipher suites, header protection keys are derived with `crypto/hkdf` and the AES block operation uses `crypto/aes`. ChaCha20 header protection is tied to the ChaCha20-Poly1305 cipher suite and is not reachable in FIPS 140-3 mode.
+For Handshake, 0-RTT, and 1-RTT packets protected with AES cipher suites, header protection keys are derived with `crypto/hkdf` and the AES block operation uses `crypto/aes`. ChaCha20 header protection is tied to the ChaCha20-Poly1305 cipher suite, which `crypto/tls` does not negotiate under FIPS 140-3 TLS restrictions and which quic-go rejects when `fips140.Enforced()` is true.
 
 ### Address validation tokens
 

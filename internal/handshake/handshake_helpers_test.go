@@ -35,7 +35,7 @@ var cipherSuites = []cipherSuite{
 }
 
 func init() {
-	if !fips140.Enabled() {
+	if !fips140.Enforced() {
 		cipherSuites = append(cipherSuites, getCipherSuite(tls.TLS_CHACHA20_POLY1305_SHA256))
 	}
 }
