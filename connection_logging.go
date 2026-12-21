@@ -235,6 +235,7 @@ func (c *Conn) qlogTransportParameters(tp *wire.TransportParameters, sentBy prot
 		InitialMaxStreamsUni:            int64(tp.MaxUniStreamNum),
 		MaxDatagramFrameSize:            tp.MaxDatagramFrameSize,
 		EnableResetStreamAt:             tp.EnableResetStreamAt,
+		MinAckDelay:                     tp.MinAckDelay,
 	}
 	if sentBy == c.perspective {
 		ev.Initiator = qlog.InitiatorLocal

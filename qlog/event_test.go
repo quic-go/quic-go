@@ -300,6 +300,7 @@ func TestSentTransportParameters(t *testing.T) {
 		MaxDatagramFrameSize:            protocol.InvalidByteCount,
 		VersionInformation:              &VersionInformationParameter{ChosenVersion: protocol.Version1},
 		EnableResetStreamAt:             true,
+		MinAckDelay:                     new(1*time.Millisecond + 234*time.Microsecond),
 	})
 
 	require.Equal(t, "quic:parameters_set", name)
@@ -325,7 +326,8 @@ func TestSentTransportParameters(t *testing.T) {
 			"chosen_version": {"value": "00000001", "name": "v1"},
 			"available_versions": []
 		},
-		"reset_stream_at": true
+		"reset_stream_at": true,
+		"min_ack_delay": 1.234
 	}`, ev)
 }
 

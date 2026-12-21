@@ -802,6 +802,7 @@ type ParametersSet struct {
 	MaxDatagramFrameSize            protocol.ByteCount
 	VersionInformation              *VersionInformationParameter
 	EnableResetStreamAt             bool
+	MinAckDelay                     *time.Duration
 }
 
 func (e ParametersSet) Name() string { return "quic:parameters_set" }
@@ -893,6 +894,10 @@ func (e ParametersSet) Encode(enc *jsontext.Encoder, _ time.Time) error {
 	if e.EnableResetStreamAt {
 		h.WriteToken(jsontext.String("reset_stream_at"))
 		h.WriteToken(jsontext.True)
+	}
+	if e.MinAckDelay != nil {
+		h.WriteToken(jsontext.String("min_ack_delay"))
+		h.WriteToken(jsontext.Float(milliseconds(*e.MinAckDelay)))
 	}
 	h.WriteToken(jsontext.EndObject)
 	return h.err

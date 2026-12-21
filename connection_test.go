@@ -1210,6 +1210,7 @@ func TestConnectionTransportParameters(t *testing.T) {
 		InitialSourceConnectionID:       protocol.ZeroLengthConnectionID,
 		MaxBidiStreamNum:                1,
 		MaxUniStreamNum:                 1,
+		MinAckDelay:                     new(time.Millisecond),
 		VersionInformation: wire.VersionInformation{
 			ChosenVersion:     protocol.Version1,
 			AvailableVersions: []protocol.Version{protocol.Version1},
@@ -1237,6 +1238,7 @@ func TestConnectionTransportParameters(t *testing.T) {
 				InitialSourceConnectionID:       protocol.ZeroLengthConnectionID,
 				InitialMaxStreamsBidi:           1,
 				InitialMaxStreamsUni:            1,
+				MinAckDelay:                     new(time.Millisecond),
 				VersionInformation: &qlog.VersionInformationParameter{
 					ChosenVersion:     protocol.Version1,
 					AvailableVersions: []protocol.Version{protocol.Version1},
