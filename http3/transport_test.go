@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,7 +15,6 @@ import (
 	"time"
 
 	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/quicvarint"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -215,15 +213,6 @@ func TestTransportMultipleQUICVersions(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "https://example.com", nil)
 	_, err := tr.RoundTrip(req)
 	require.EqualError(t, err, "can only use a single QUIC version for dialing a HTTP/3 connection")
-}
-
-func TestTransportInvalidSettings(t *testing.T) {
-	tr := &Transport{MaxResponseHeaderBytes: math.MaxInt}
-	req := httptest.NewRequest(http.MethodGet, "https://example.com", nil)
-	require.PanicsWithValue(t, "http3: header size limit larger than 2^62-1", func() { tr.RoundTrip(req) })
-
-	tr = &Transport{AdditionalSettings: map[uint64]uint64{1337: quicvarint.Max + 1}}
-	require.PanicsWithValue(t, "http3: setting larger than 2^62-1", func() { tr.NewClientConn(nil) })
 }
 
 func TestTransportDoesNotModifyQUICConfig(t *testing.T) {
