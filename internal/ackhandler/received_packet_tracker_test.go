@@ -153,6 +153,21 @@ func TestAppDataReceivedPacketTrackerQueuesECNCE(t *testing.T) {
 	require.NotNil(t, ack)
 	require.Equal(t, protocol.PacketNumber(1), ack.LargestAcked())
 	require.EqualValues(t, 1, ack.ECNCE)
+
+	// by default, every ECN-CE marked packet is acknowledged immediately
+	require.NoError(t, tr.ReceivedPacket(2, protocol.ECNCE, monotime.Now(), true))
+	require.NotNil(t, tr.GetAckFrame(monotime.Now(), true))
+
+	// with a threshold larger than 1, only the first one is
+	f := &wire.AckFrequencyFrame{AckElicitingThreshold: 10, RequestMaxAckDelay: MaxAckDelay}
+	require.NoError(t, tr.HandleAckFrequencyFrame(f))
+	now := monotime.Now()
+	require.NoError(t, tr.ReceivedPacket(3, protocol.ECNCE, now, true))
+	require.Nil(t, tr.GetAckFrame(now, true))
+	require.NoError(t, tr.ReceivedPacket(4, protocol.ECT0, now, true))
+	require.Nil(t, tr.GetAckFrame(now, true))
+	require.NoError(t, tr.ReceivedPacket(5, protocol.ECNCE, now, true))
+	require.NotNil(t, tr.GetAckFrame(now, true))
 }
 
 func TestAppDataReceivedPacketTrackerMissingPackets(t *testing.T) {
