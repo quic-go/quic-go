@@ -11,7 +11,8 @@ import (
 	"github.com/quic-go/quic-go/internal/wire"
 )
 
-const reorderingThreshold = 1
+// By default, an ACK is sent immediately for every out-of-order packet.
+const defaultReorderingThreshold = 1
 
 // The receivedPacketTracker tracks packets for the Initial and Handshake packet number space.
 // Every received packet is acknowledged immediately.
@@ -94,8 +95,9 @@ type appDataReceivedPacketTracker struct {
 
 	largestObservedRcvdTime monotime.Time
 
-	largestObserved protocol.PacketNumber
-	ignoreBelow     protocol.PacketNumber
+	smallestObserved protocol.PacketNumber
+	largestObserved  protocol.PacketNumber
+	ignoreBelow      protocol.PacketNumber
 
 	lastPacketECNCE bool // the most recently received packet was ECN-CE marked
 
@@ -104,6 +106,7 @@ type appDataReceivedPacketTracker struct {
 	nextAckFrequencySeq   uint64 // ACK_FREQUENCY frames with a smaller sequence number are obsolete
 	ackElicitingThreshold int    // number of ack-eliciting packets that can be received without sending an ACK
 	maxAckDelay           time.Duration
+	reorderingThreshold   protocol.PacketNumber // if 0, out-of-order packets don't trigger an immediate ACK
 
 	ackElicitingPacketsReceivedSinceLastAck int
 	ackAlarm                                monotime.Time
@@ -114,8 +117,10 @@ type appDataReceivedPacketTracker struct {
 func newAppDataReceivedPacketTracker(logger utils.Logger) *appDataReceivedPacketTracker {
 	h := &appDataReceivedPacketTracker{
 		receivedPacketTracker: *newReceivedPacketTracker(),
+		smallestObserved:      protocol.InvalidPacketNumber,
 		ackElicitingThreshold: defaultAckElicitingThreshold,
 		maxAckDelay:           MaxAckDelay,
+		reorderingThreshold:   defaultReorderingThreshold,
 		logger:                logger,
 	}
 	return h
@@ -124,6 +129,9 @@ func newAppDataReceivedPacketTracker(logger utils.Logger) *appDataReceivedPacket
 func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, ecn protocol.ECN, rcvTime monotime.Time, ackEliciting bool) error {
 	if err := h.receivedPacketTracker.ReceivedPacket(pn, ecn, ackEliciting); err != nil {
 		return err
+	}
+	if h.smallestObserved == protocol.InvalidPacketNumber || pn < h.smallestObserved {
+		h.smallestObserved = pn
 	}
 	if pn >= h.largestObserved {
 		h.largestObserved = pn
@@ -173,6 +181,7 @@ func (h *appDataReceivedPacketTracker) HandleAckFrequencyFrame(f *wire.AckFreque
 	// If the threshold was larger than that, we'd drop ranges before sending an ACK for them.
 	h.ackElicitingThreshold = int(min(f.AckElicitingThreshold, protocol.MaxNumAckRanges-1))
 	h.maxAckDelay = f.RequestMaxAckDelay - protocol.TimerGranularity
+	h.reorderingThreshold = f.ReorderingThreshold
 	return nil
 }
 
@@ -189,30 +198,26 @@ func (h *appDataReceivedPacketTracker) IgnoreBelow(pn protocol.PacketNumber) {
 	}
 }
 
-// isMissing says if a packet was reported missing in the last ACK.
+// isMissing says if the last ACK allowed the peer to declare this packet lost.
 func (h *appDataReceivedPacketTracker) isMissing(p protocol.PacketNumber) bool {
-	if h.lastAck == nil || p < h.ignoreBelow {
+	if h.lastAck == nil || h.reorderingThreshold == 0 {
 		return false
 	}
-	return p < h.lastAck.LargestAcked() && !h.lastAck.AcksPacket(p)
+	return p <= h.lastAck.LargestAcked()-h.reorderingThreshold
 }
 
+// hasNewMissingPackets says if sending an ACK now would allow the peer to declare more packets lost
+// (Section 6.2 of draft-ietf-quic-ack-frequency).
 func (h *appDataReceivedPacketTracker) hasNewMissingPackets() bool {
-	if h.lastAck == nil {
+	if h.reorderingThreshold == 0 {
 		return false
 	}
-	if h.largestObserved < reorderingThreshold {
-		return false
+	// packets below the smallest received packet are not considered missing
+	largestReportedMissing := h.smallestObserved
+	if h.lastAck != nil {
+		largestReportedMissing = max(largestReportedMissing, h.lastAck.LargestAcked()-h.reorderingThreshold)
 	}
-	highestMissing := h.packetHistory.HighestMissingUpTo(h.largestObserved - reorderingThreshold)
-	if highestMissing == protocol.InvalidPacketNumber {
-		return false
-	}
-	if highestMissing < h.lastAck.LargestAcked() {
-		// the packet was already reported missing in the last ACK
-		return false
-	}
-	return highestMissing > h.lastAck.LargestAcked()-reorderingThreshold
+	return h.packetHistory.HighestMissingUpTo(h.largestObserved-h.reorderingThreshold) > largestReportedMissing
 }
 
 func (h *appDataReceivedPacketTracker) shouldQueueACK(pn protocol.PacketNumber, ecn protocol.ECN, previousPacketECNCE, wasMissing bool) bool {
