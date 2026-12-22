@@ -136,6 +136,7 @@ func TestRTTStatsResetForPathMigration(t *testing.T) {
 	require.Equal(t, DefaultInitialRTT, rttStats.LatestRTT())
 	require.Equal(t, DefaultInitialRTT, rttStats.SmoothedRTT())
 	require.Equal(t, 2*DefaultInitialRTT, rttStats.PTO(false))
+	require.Equal(t, 2*DefaultInitialRTT+42*time.Millisecond, rttStats.PTO(true))
 	// make sure that max_ack_delay was not reset
 	require.Equal(t, 42*time.Millisecond, rttStats.MaxAckDelay())
 
