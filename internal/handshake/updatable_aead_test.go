@@ -55,8 +55,8 @@ func serverKeyUpdate(phase protocol.KeyPhase, trigger qlog.KeyUpdateTrigger) []q
 }
 
 func TestChaChaTestVector(t *testing.T) {
-	if fips140.Enabled() {
-		t.Skip("ChaCha20-Poly1305 is not allowed in FIPS 140-3 mode")
+	if fips140.Enforced() {
+		t.Skip("ChaCha20-Poly1305 is not allowed in FIPS 140-only mode")
 	}
 
 	testCases := []struct {
