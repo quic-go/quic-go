@@ -180,6 +180,17 @@ func TestAppDataReceivedPacketTrackerIgnoreBelow(t *testing.T) {
 	require.NotNil(t, ack)
 	require.Equal(t, []wire.AckRange{{Smallest: 7, Largest: 12}}, ack.AckRanges)
 
+	// packets that haven't been acknowledged yet are not ignored
+	require.NoError(t, tr.ReceivedPacket(16, protocol.ECNNon, monotime.Now(), true))
+	require.NotNil(t, tr.GetAckFrame(monotime.Now(), true))
+	for _, pn := range []protocol.PacketNumber{14, 13, 15} {
+		require.NoError(t, tr.ReceivedPacket(pn, protocol.ECNNon, monotime.Now(), true))
+	}
+	tr.IgnoreBelow(17)
+	ack = tr.GetAckFrame(monotime.Now(), true)
+	require.NotNil(t, ack)
+	require.Equal(t, []wire.AckRange{{Smallest: 13, Largest: 16}}, ack.AckRanges)
+
 	// make sure that old packets are not accepted
 	require.ErrorContains(t,
 		tr.ReceivedPacket(4, protocol.ECNNon, monotime.Now(), true),

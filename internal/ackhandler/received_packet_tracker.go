@@ -94,6 +94,7 @@ type appDataReceivedPacketTracker struct {
 	ackQueued bool // true if we need send a new ACK
 
 	ackElicitingPacketsReceivedSinceLastAck int
+	smallestReceivedSinceLastAck            protocol.PacketNumber // only valid if ackElicitingPacketsReceivedSinceLastAck > 0
 	ackAlarm                                monotime.Time
 
 	logger utils.Logger
@@ -118,6 +119,9 @@ func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, 
 	if !ackEliciting {
 		return nil
 	}
+	if h.ackElicitingPacketsReceivedSinceLastAck == 0 || pn < h.smallestReceivedSinceLastAck {
+		h.smallestReceivedSinceLastAck = pn
+	}
 	h.ackElicitingPacketsReceivedSinceLastAck++
 	isMissing := h.isMissing(pn)
 	if !h.ackQueued && h.shouldQueueACK(pn, ecn, isMissing) {
@@ -135,8 +139,13 @@ func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, 
 }
 
 // IgnoreBelow sets a lower limit for acknowledging packets.
-// Packets with packet numbers smaller than p will not be acked.
+// Packets with packet numbers smaller than pn will not be acked.
+// The limit is lowered if there are smaller ack-eliciting packets that haven't been acknowledged yet.
 func (h *appDataReceivedPacketTracker) IgnoreBelow(pn protocol.PacketNumber) {
+	// A reordered packet might have been received after sending the ACK that the peer just acknowledged.
+	if h.ackElicitingPacketsReceivedSinceLastAck > 0 {
+		pn = min(pn, h.smallestReceivedSinceLastAck)
+	}
 	if pn <= h.ignoreBelow {
 		return
 	}
