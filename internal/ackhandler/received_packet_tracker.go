@@ -121,8 +121,7 @@ func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, 
 	h.ackElicitingPacketsReceivedSinceLastAck++
 	isMissing := h.isMissing(pn)
 	if !h.ackQueued && h.shouldQueueACK(pn, ecn, isMissing) {
-		h.ackQueued = true
-		h.ackAlarm = 0 // cancel the ack alarm
+		h.QueueACK()
 	}
 	if !h.ackQueued {
 		// No ACK queued, but we'll need to acknowledge the packet after max_ack_delay.
@@ -204,6 +203,12 @@ func (h *appDataReceivedPacketTracker) shouldQueueACK(pn protocol.PacketNumber, 
 		return true
 	}
 	return false
+}
+
+// QueueACK queues an ACK, which is sent as soon as an ack-eliciting packet was received.
+func (h *appDataReceivedPacketTracker) QueueACK() {
+	h.ackQueued = true
+	h.ackAlarm = 0 // cancel the ack alarm
 }
 
 func (h *appDataReceivedPacketTracker) GetAckFrame(now monotime.Time, onlyIfQueued bool) *wire.AckFrame {
