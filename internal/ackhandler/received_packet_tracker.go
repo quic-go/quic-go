@@ -6,6 +6,7 @@ import (
 
 	"github.com/quic-go/quic-go/internal/monotime"
 	"github.com/quic-go/quic-go/internal/protocol"
+	"github.com/quic-go/quic-go/internal/qerr"
 	"github.com/quic-go/quic-go/internal/utils"
 	"github.com/quic-go/quic-go/internal/wire"
 )
@@ -75,8 +76,13 @@ func (h *receivedPacketTracker) IsPotentiallyDuplicate(pn protocol.PacketNumber)
 	return h.packetHistory.IsPotentiallyDuplicate(pn)
 }
 
-// MaxAckDelay is the maximum time by which we delay sending ACKs.
+// MaxAckDelay is the maximum time by which we delay sending ACKs, unless the peer requests a different value.
 const MaxAckDelay = 25 * time.Millisecond
+
+// MinAckDelay is the value for our min_ack_delay transport parameter.
+// The peer must not request a smaller max_ack_delay.
+// It is larger than TimerGranularity, since the ACK alarm is set to fire early by that amount.
+const MinAckDelay = 2 * protocol.TimerGranularity
 
 // number of ack-eliciting packets received before sending an ACK
 const packetsBeforeAck = 2
@@ -93,6 +99,9 @@ type appDataReceivedPacketTracker struct {
 
 	ackQueued bool // true if we need send a new ACK
 
+	nextAckFrequencySeq uint64 // ACK_FREQUENCY frames with a smaller sequence number are obsolete
+	maxAckDelay         time.Duration
+
 	ackElicitingPacketsReceivedSinceLastAck int
 	ackAlarm                                monotime.Time
 
@@ -102,6 +111,7 @@ type appDataReceivedPacketTracker struct {
 func newAppDataReceivedPacketTracker(logger utils.Logger) *appDataReceivedPacketTracker {
 	h := &appDataReceivedPacketTracker{
 		receivedPacketTracker: *newReceivedPacketTracker(),
+		maxAckDelay:           MaxAckDelay,
 		logger:                logger,
 	}
 	return h
@@ -125,11 +135,30 @@ func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, 
 	}
 	if !h.ackQueued {
 		// No ACK queued, but we'll need to acknowledge the packet after max_ack_delay.
-		h.ackAlarm = rcvTime.Add(MaxAckDelay)
+		h.ackAlarm = rcvTime.Add(h.maxAckDelay)
 		if h.logger.Debug() {
-			h.logger.Debugf("\tSetting ACK timer to max ack delay: %s", MaxAckDelay)
+			h.logger.Debugf("\tSetting ACK timer to max ack delay: %s", h.maxAckDelay)
 		}
 	}
+	return nil
+}
+
+// HandleAckFrequencyFrame applies the values requested by the peer, unless the frame is obsolete.
+func (h *appDataReceivedPacketTracker) HandleAckFrequencyFrame(f *wire.AckFrequencyFrame) error {
+	// Section 4 of draft-ietf-quic-ack-frequency requires closing the connection
+	// if the requested value is smaller than the min_ack_delay that we advertised.
+	if f.RequestMaxAckDelay < MinAckDelay {
+		return &qerr.TransportError{
+			ErrorCode:    qerr.ProtocolViolation,
+			FrameType:    uint64(wire.FrameTypeAckFrequency),
+			ErrorMessage: fmt.Sprintf("invalid Requested Max Ack Delay: %s (min_ack_delay: %s)", f.RequestMaxAckDelay, MinAckDelay),
+		}
+	}
+	if f.SequenceNumber < h.nextAckFrequencySeq {
+		return nil
+	}
+	h.nextAckFrequencySeq = f.SequenceNumber + 1
+	h.maxAckDelay = f.RequestMaxAckDelay - protocol.TimerGranularity
 	return nil
 }
 
