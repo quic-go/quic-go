@@ -85,6 +85,28 @@ func TestAppDataReceivedPacketTrackerAckEverySecondPacket(t *testing.T) {
 	}
 }
 
+func TestAppDataReceivedPacketTrackerAckElicitingThreshold(t *testing.T) {
+	tr := newAppDataReceivedPacketTracker(utils.DefaultLogger)
+	f := &wire.AckFrequencyFrame{SequenceNumber: 0, AckElicitingThreshold: 4, RequestMaxAckDelay: 21 * time.Millisecond}
+	require.NoError(t, tr.HandleAckFrequencyFrame(f))
+
+	now := monotime.Now()
+	for p := range protocol.PacketNumber(3) {
+		require.NoError(t, tr.ReceivedPacket(p, protocol.ECNNon, now.Add(time.Duration(p)*time.Millisecond), true))
+		// the alarm is set for the first packet
+		require.Equal(t, now.Add(20*time.Millisecond), tr.GetAlarmTimeout())
+	}
+	// a reduced max_ack_delay applies to the next packet
+	f = &wire.AckFrequencyFrame{SequenceNumber: 1, AckElicitingThreshold: 4, RequestMaxAckDelay: 11 * time.Millisecond}
+	require.NoError(t, tr.HandleAckFrequencyFrame(f))
+	require.NoError(t, tr.ReceivedPacket(3, protocol.ECNNon, now.Add(3*time.Millisecond), true))
+	require.Equal(t, now.Add(13*time.Millisecond), tr.GetAlarmTimeout())
+	require.Nil(t, tr.GetAckFrame(now, true))
+
+	require.NoError(t, tr.ReceivedPacket(4, protocol.ECNNon, now.Add(4*time.Millisecond), true))
+	require.NotNil(t, tr.GetAckFrame(now, true))
+}
+
 func TestAppDataReceivedPacketTrackerAlarmTimeout(t *testing.T) {
 	tr := newAppDataReceivedPacketTracker(utils.DefaultLogger)
 
