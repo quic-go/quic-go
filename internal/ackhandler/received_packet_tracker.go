@@ -84,11 +84,11 @@ const MaxAckDelay = 25 * time.Millisecond
 // It is larger than TimerGranularity, since the ACK alarm is set to fire early by that amount.
 const MinAckDelay = 2 * protocol.TimerGranularity
 
-// number of ack-eliciting packets received before sending an ACK
-const packetsBeforeAck = 2
+// By default, an ACK is sent for every second ack-eliciting packet.
+const defaultAckElicitingThreshold = 1
 
 // The appDataReceivedPacketTracker tracks packets received in the Application Data packet number space.
-// It waits until at least 2 packets were received before queueing an ACK, or until the max_ack_delay was reached.
+// It waits until more than ackElicitingThreshold packets were received before queueing an ACK, or until the max_ack_delay was reached.
 type appDataReceivedPacketTracker struct {
 	receivedPacketTracker
 
@@ -99,8 +99,9 @@ type appDataReceivedPacketTracker struct {
 
 	ackQueued bool // true if we need send a new ACK
 
-	nextAckFrequencySeq uint64 // ACK_FREQUENCY frames with a smaller sequence number are obsolete
-	maxAckDelay         time.Duration
+	nextAckFrequencySeq   uint64 // ACK_FREQUENCY frames with a smaller sequence number are obsolete
+	ackElicitingThreshold int    // number of ack-eliciting packets that can be received without sending an ACK
+	maxAckDelay           time.Duration
 
 	ackElicitingPacketsReceivedSinceLastAck int
 	ackAlarm                                monotime.Time
@@ -111,6 +112,7 @@ type appDataReceivedPacketTracker struct {
 func newAppDataReceivedPacketTracker(logger utils.Logger) *appDataReceivedPacketTracker {
 	h := &appDataReceivedPacketTracker{
 		receivedPacketTracker: *newReceivedPacketTracker(),
+		ackElicitingThreshold: defaultAckElicitingThreshold,
 		maxAckDelay:           MaxAckDelay,
 		logger:                logger,
 	}
@@ -135,9 +137,13 @@ func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, 
 	}
 	if !h.ackQueued {
 		// No ACK queued, but we'll need to acknowledge the packet after max_ack_delay.
-		h.ackAlarm = rcvTime.Add(h.maxAckDelay)
-		if h.logger.Debug() {
-			h.logger.Debugf("\tSetting ACK timer to max ack delay: %s", h.maxAckDelay)
+		// An alarm set for a previous packet expires earlier, unless the max_ack_delay was reduced since.
+		alarm := rcvTime.Add(h.maxAckDelay)
+		if h.ackAlarm.IsZero() || alarm.Before(h.ackAlarm) {
+			h.ackAlarm = alarm
+			if h.logger.Debug() {
+				h.logger.Debugf("\tSetting ACK timer to max ack delay: %s", h.maxAckDelay)
+			}
 		}
 	}
 	return nil
@@ -158,6 +164,10 @@ func (h *appDataReceivedPacketTracker) HandleAckFrequencyFrame(f *wire.AckFreque
 		return nil
 	}
 	h.nextAckFrequencySeq = f.SequenceNumber + 1
+	// The packet history holds at most MaxNumAckRanges ranges, and drops the oldest one if there are more.
+	// For example, if every other packet is lost, every packet we receive starts a new range.
+	// If the threshold was larger than that, we'd drop ranges before sending an ACK for them.
+	h.ackElicitingThreshold = int(min(f.AckElicitingThreshold, protocol.MaxNumAckRanges-1))
 	h.maxAckDelay = f.RequestMaxAckDelay - protocol.TimerGranularity
 	return nil
 }
@@ -212,10 +222,9 @@ func (h *appDataReceivedPacketTracker) shouldQueueACK(pn protocol.PacketNumber, 
 		return true
 	}
 
-	// send an ACK every 2 ack-eliciting packets
-	if h.ackElicitingPacketsReceivedSinceLastAck >= packetsBeforeAck {
+	if h.ackElicitingPacketsReceivedSinceLastAck > h.ackElicitingThreshold {
 		if h.logger.Debug() {
-			h.logger.Debugf("\tQueueing ACK because packet %d packets were received after the last ACK (using initial threshold: %d).", h.ackElicitingPacketsReceivedSinceLastAck, packetsBeforeAck)
+			h.logger.Debugf("\tQueueing ACK because %d packets were received after the last ACK (using threshold: %d).", h.ackElicitingPacketsReceivedSinceLastAck, h.ackElicitingThreshold)
 		}
 		return true
 	}
