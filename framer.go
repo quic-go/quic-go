@@ -14,10 +14,6 @@ import (
 
 const maxPathResponses = 256
 
-// This is the largest possible size of a stream-related control frame
-// (which is the RESET_STREAM frame).
-const maxStreamControlFrameSize = 25
-
 // sendState says what a stream can send after popping a STREAM frame.
 type sendState uint8
 
@@ -38,7 +34,7 @@ type streamFrameGetter interface {
 }
 
 type streamControlFrameGetter interface {
-	getControlFrame(monotime.Time) (_ ackhandler.Frame, ok, hasMore bool)
+	getControlFrame(maxLen protocol.ByteCount, now monotime.Time, v protocol.Version) (_ ackhandler.Frame, ok, hasMore bool)
 }
 
 // streamQueueEntry captures the stream's generation when it is queued.
@@ -441,11 +437,7 @@ func (f *framer) AppendControlFrames(
 	// add stream-related control frames
 	for id, str := range f.streamsWithControlFrames {
 	start:
-		remainingLen := maxLen - length
-		if remainingLen <= maxStreamControlFrameSize {
-			break
-		}
-		fr, ok, hasMore := str.getControlFrame(now)
+		fr, ok, hasMore := str.getControlFrame(maxLen-length, now, v)
 		if !hasMore {
 			delete(f.streamsWithControlFrames, id)
 		}

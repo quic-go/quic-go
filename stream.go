@@ -224,12 +224,12 @@ func (s *Stream) popStreamFrame(maxBytes protocol.ByteCount, v protocol.Version)
 	return s.sendStr.popStreamFrame(maxBytes, v)
 }
 
-func (s *Stream) getControlFrame(now monotime.Time) (_ ackhandler.Frame, ok, hasMore bool) {
-	f, ok, sendHasMore := s.sendStr.getControlFrame(now)
+func (s *Stream) getControlFrame(maxLen protocol.ByteCount, now monotime.Time, v protocol.Version) (_ ackhandler.Frame, ok, hasMore bool) {
+	f, ok, sendHasMore := s.sendStr.getControlFrame(maxLen, now, v)
 	if ok {
 		return f, true, true
 	}
-	f, ok, hasMore = s.receiveStr.getControlFrame(now)
+	f, ok, hasMore = s.receiveStr.getControlFrame(maxLen, now, v)
 	return f, ok, hasMore || sendHasMore
 }
 

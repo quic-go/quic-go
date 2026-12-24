@@ -195,8 +195,8 @@ func TestFramerStreamControlFrames(t *testing.T) {
 	str := NewMockStreamControlFrameGetter(gomock.NewController(t))
 	framer.AddStreamWithControlFrames(streamID, str)
 	now := monotime.Now()
-	str.EXPECT().getControlFrame(now).Return(ackhandler.Frame{Frame: mdf1}, true, true)
-	str.EXPECT().getControlFrame(now).Return(ackhandler.Frame{Frame: mdf2}, true, false)
+	str.EXPECT().getControlFrame(protocol.MaxByteCount, now, protocol.Version1).Return(ackhandler.Frame{Frame: mdf1}, true, true)
+	str.EXPECT().getControlFrame(protocol.MaxByteCount-mdf1.Length(protocol.Version1), now, protocol.Version1).Return(ackhandler.Frame{Frame: mdf2}, true, false)
 	frames, l := framer.AppendControlFrames(nil, protocol.MaxByteCount, now, protocol.Version1)
 	require.Len(t, frames, 3)
 	require.Equal(t, mdf1, frames[0].Frame)
@@ -205,19 +205,20 @@ func TestFramerStreamControlFrames(t *testing.T) {
 	require.Equal(t, ping.Length(protocol.Version1)+mdf1.Length(protocol.Version1)+mdf2.Length(protocol.Version1), l)
 }
 
-// If there are less than 25 bytes left, no more stream-related control frames are enqueued.
-// This avoids dequeueing a frame from the stream that would be too large to fit into the packet.
+// The stream is asked for a frame that fits into the remaining space.
 func TestFramerStreamControlFramesSizing(t *testing.T) {
-	mdf1 := &wire.MaxStreamDataFrame{MaximumStreamData: 1337}
+	mdf := &wire.MaxStreamDataFrame{MaximumStreamData: 1337}
 
 	str := NewMockStreamControlFrameGetter(gomock.NewController(t))
 	framer := newTestFramerWithFlowController(newConnectionFlowController(0, 0, nil, nil, nil))
 	framer.AddStreamWithControlFrames(10, str)
-	str.EXPECT().getControlFrame(gomock.Any()).Return(ackhandler.Frame{Frame: mdf1}, true, true).AnyTimes()
-	frames, l := framer.AppendControlFrames(nil, 100, monotime.Now(), protocol.Version1)
-	require.Equal(t, protocol.ByteCount(len(frames))*mdf1.Length(protocol.Version1), l)
-	require.Greater(t, l, protocol.ByteCount(100-maxStreamControlFrameSize))
-	require.LessOrEqual(t, l, protocol.ByteCount(100))
+	now := monotime.Now()
+	str.EXPECT().getControlFrame(protocol.ByteCount(100), now, protocol.Version1).Return(ackhandler.Frame{Frame: mdf}, true, true)
+	str.EXPECT().getControlFrame(100-mdf.Length(protocol.Version1), now, protocol.Version1).Return(ackhandler.Frame{}, false, true)
+	frames, l := framer.AppendControlFrames(nil, 100, now, protocol.Version1)
+	require.Equal(t, []ackhandler.Frame{{Frame: mdf}}, frames)
+	require.Equal(t, mdf.Length(protocol.Version1), l)
+	require.True(t, framer.HasData())
 }
 
 // If the stream becomes blocked on stream flow control, it returns a STREAM_DATA_BLOCKED frame,

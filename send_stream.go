@@ -825,11 +825,14 @@ func (s *SendStream) handleStopSendingFrame(f *wire.StopSendingFrame) {
 	s.sender.onHasStreamControlFrame(s.streamID, s)
 }
 
-func (s *SendStream) getControlFrame(monotime.Time) (_ ackhandler.Frame, ok, hasMore bool) {
+func (s *SendStream) getControlFrame(maxLen protocol.ByteCount, _ monotime.Time, v protocol.Version) (_ ackhandler.Frame, ok, hasMore bool) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 
 	if s.queuedBlockedFrame != nil {
+		if s.queuedBlockedFrame.Length(v) > maxLen {
+			return ackhandler.Frame{}, false, true
+		}
 		f := ackhandler.Frame{
 			Frame:   s.queuedBlockedFrame,
 			Handler: (*sendStreamDataBlockedHandler)(s),
@@ -839,6 +842,9 @@ func (s *SendStream) getControlFrame(monotime.Time) (_ ackhandler.Frame, ok, has
 	}
 	if s.queuedResetStreamFrame == nil {
 		return ackhandler.Frame{}, false, false
+	}
+	if s.queuedResetStreamFrame.Length(v) > maxLen {
+		return ackhandler.Frame{}, false, true
 	}
 	// The Final Size of a RESET_STREAM_AT frame must not exceed the peer's flow control limits.
 	// It includes the unsent data up to the reliable size.
