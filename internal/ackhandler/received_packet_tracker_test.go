@@ -6,6 +6,7 @@ import (
 
 	"github.com/quic-go/quic-go/internal/monotime"
 	"github.com/quic-go/quic-go/internal/protocol"
+	"github.com/quic-go/quic-go/internal/qerr"
 	"github.com/quic-go/quic-go/internal/utils"
 	"github.com/quic-go/quic-go/internal/wire"
 
@@ -100,6 +101,26 @@ func TestAppDataReceivedPacketTrackerAlarmTimeout(t *testing.T) {
 	// no timeout after the ACK has been dequeued
 	require.NotNil(t, tr.GetAckFrame(monotime.Now(), false))
 	require.Zero(t, tr.GetAlarmTimeout())
+}
+
+func TestAppDataReceivedPacketTrackerRequestedMaxAckDelay(t *testing.T) {
+	tr := newAppDataReceivedPacketTracker(utils.DefaultLogger)
+
+	f := &wire.AckFrequencyFrame{SequenceNumber: 0, AckElicitingThreshold: 1, RequestMaxAckDelay: 10 * time.Millisecond}
+	require.NoError(t, tr.HandleAckFrequencyFrame(f))
+	// a frame with the same sequence number is ignored
+	f = &wire.AckFrequencyFrame{SequenceNumber: 0, AckElicitingThreshold: 1, RequestMaxAckDelay: MinAckDelay}
+	require.NoError(t, tr.HandleAckFrequencyFrame(f))
+
+	now := monotime.Now()
+	require.NoError(t, tr.ReceivedPacket(1, protocol.ECNNon, now, true))
+	require.Equal(t, now.Add(10*time.Millisecond-protocol.TimerGranularity), tr.GetAlarmTimeout())
+
+	f = &wire.AckFrequencyFrame{SequenceNumber: 1, RequestMaxAckDelay: MinAckDelay - time.Microsecond}
+	require.ErrorIs(t,
+		tr.HandleAckFrequencyFrame(f),
+		&qerr.TransportError{ErrorCode: qerr.ProtocolViolation, FrameType: uint64(wire.FrameTypeAckFrequency)},
+	)
 }
 
 func TestAppDataReceivedPacketTrackerQueuesECNCE(t *testing.T) {

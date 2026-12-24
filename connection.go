@@ -2035,6 +2035,8 @@ func (c *Conn) handleFrame(
 		err = c.connIDGenerator.Retire(frame.SequenceNumber, destConnID, rcvTime.Add(3*c.rttStats.PTO(false)))
 	case *wire.HandshakeDoneFrame:
 		err = c.handleHandshakeDoneFrame(rcvTime)
+	case *wire.AckFrequencyFrame:
+		err = c.receivedPacketHandler.HandleAckFrequencyFrame(frame)
 	case *wire.ImmediateAckFrame:
 		c.receivedPacketHandler.HandleImmediateAckFrame()
 	default:
