@@ -30,9 +30,13 @@ type gapPos struct {
 	Index int
 }
 
+type frameReleaser interface {
+	PutBack()
+}
+
 type frameSorterEntry struct {
-	Data   []byte
-	DoneCb func()
+	Data []byte
+	Done frameReleaser
 }
 
 // frameSorter reassembles STREAM frame data that arrives out of order.
@@ -62,18 +66,18 @@ func newFrameSorter() *frameSorter {
 	}
 }
 
-func (s *frameSorter) Push(data []byte, offset protocol.ByteCount, doneCb func()) error {
-	err := s.push(data, offset, doneCb)
+func (s *frameSorter) Push(data []byte, offset protocol.ByteCount, done frameReleaser) error {
+	err := s.push(data, offset, done)
 	if err == errDuplicateStreamData {
-		if doneCb != nil {
-			doneCb()
+		if done != nil {
+			done.PutBack()
 		}
 		return nil
 	}
 	return err
 }
 
-func (s *frameSorter) push(data []byte, offset protocol.ByteCount, doneCb func()) error {
+func (s *frameSorter) push(data []byte, offset protocol.ByteCount, done frameReleaser) error {
 	if len(data) == 0 {
 		return errDuplicateStreamData
 	}
@@ -110,8 +114,8 @@ func (s *frameSorter) push(data []byte, offset protocol.ByteCount, doneCb func()
 			delete(s.queue, pos)
 			pos += oldEntryLen
 			hasReplacedAtLeastOne = true
-			if oldEntry.DoneCb != nil {
-				oldEntry.DoneCb()
+			if oldEntry.Done != nil {
+				oldEntry.Done.PutBack()
 			}
 		} else {
 			if !hasReplacedAtLeastOne {
@@ -177,9 +181,9 @@ func (s *frameSorter) push(data []byte, offset protocol.ByteCount, doneCb func()
 		newData := make([]byte, len(data))
 		copy(newData, data)
 		data = newData
-		if doneCb != nil {
-			doneCb()
-			doneCb = nil
+		if done != nil {
+			done.PutBack()
+			done = nil
 		}
 	}
 
@@ -187,7 +191,7 @@ func (s *frameSorter) push(data []byte, offset protocol.ByteCount, doneCb func()
 		return errors.New("too many gaps in received data")
 	}
 
-	s.queue[start] = frameSorterEntry{Data: data, DoneCb: doneCb}
+	s.queue[start] = frameSorterEntry{Data: data, Done: done}
 	return nil
 }
 
@@ -300,14 +304,14 @@ func (s *frameSorter) deleteConsecutive(pos protocol.ByteCount) {
 		}
 		oldEntryLen := protocol.ByteCount(len(oldEntry.Data))
 		delete(s.queue, pos)
-		if oldEntry.DoneCb != nil {
-			oldEntry.DoneCb()
+		if oldEntry.Done != nil {
+			oldEntry.Done.PutBack()
 		}
 		pos += oldEntryLen
 	}
 }
 
-func (s *frameSorter) Pop() (protocol.ByteCount, []byte, func()) {
+func (s *frameSorter) Pop() (protocol.ByteCount, []byte, frameReleaser) {
 	entry, ok := s.queue[s.readPos]
 	if !ok {
 		return s.readPos, nil, nil
@@ -318,7 +322,7 @@ func (s *frameSorter) Pop() (protocol.ByteCount, []byte, func()) {
 	if s.gaps[0][0].End <= s.readPos {
 		panic("frame sorter BUG: read position higher than a gap")
 	}
-	return offset, entry.Data, entry.DoneCb
+	return offset, entry.Data, entry.Done
 }
 
 // ReadPos returns the offset of the next byte that will be popped.
