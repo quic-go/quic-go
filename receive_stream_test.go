@@ -668,6 +668,27 @@ func TestReceiveStreamCloseForShutdown(t *testing.T) {
 	})
 }
 
+func TestReceiveStreamCloseForShutdownAfterFIN(t *testing.T) {
+	mockCtrl := gomock.NewController(t)
+	mockSender := NewMockStreamSender(mockCtrl)
+
+	// data is missing
+	str := newReceiveStream(42, mockSender, newTestStreamFlowController(42))
+	require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Offset: 3, Data: []byte("bar"), Fin: true}, monotime.Now()))
+	str.closeForShutdown(assert.AnError)
+	_, err := str.Read([]byte{0})
+	require.ErrorIs(t, err, assert.AnError)
+
+	// all data was received
+	str = newReceiveStream(42, mockSender, newTestStreamFlowController(42))
+	require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Data: []byte("foobar"), Fin: true}, monotime.Now()))
+	str.closeForShutdown(assert.AnError)
+	mockSender.EXPECT().onStreamCompleted(protocol.StreamID(42))
+	b, err := io.ReadAll(str)
+	require.NoError(t, err)
+	require.Equal(t, []byte("foobar"), b)
+}
+
 func TestReceiveStreamCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
@@ -972,6 +993,27 @@ func TestReceiveStreamResetAfterFINRead(t *testing.T) {
 	n, err = str.Read([]byte{0})
 	require.Error(t, err)
 	require.Zero(t, n)
+}
+
+func TestReceiveStreamResetAfterAllDataReceived(t *testing.T) {
+	mockCtrl := gomock.NewController(t)
+	mockSender := NewMockStreamSender(mockCtrl)
+
+	// no FIN
+	str := newReceiveStream(42, mockSender, newTestStreamFlowController(42))
+	require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Data: []byte("foobar")}, monotime.Now()))
+	require.NoError(t, str.handleResetStreamFrame(&wire.ResetStreamFrame{StreamID: 42, ErrorCode: 1234, FinalSize: 6}, monotime.Now()))
+	mockSender.EXPECT().onStreamCompleted(protocol.StreamID(42))
+	_, err := str.Read([]byte{0})
+	require.ErrorIs(t, err, &StreamError{StreamID: 42, ErrorCode: 1234, Remote: true})
+
+	str = newReceiveStream(42, mockSender, newTestStreamFlowController(42))
+	require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Data: []byte("foobar"), Fin: true}, monotime.Now()))
+	require.NoError(t, str.handleResetStreamFrame(&wire.ResetStreamFrame{StreamID: 42, ErrorCode: 1234, FinalSize: 6}, monotime.Now()))
+	mockSender.EXPECT().onStreamCompleted(protocol.StreamID(42))
+	b, err := io.ReadAll(str)
+	require.NoError(t, err)
+	require.Equal(t, []byte("foobar"), b)
 }
 
 // Calling Read concurrently doesn't make any sense (and is forbidden),
