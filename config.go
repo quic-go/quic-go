@@ -118,7 +118,6 @@ func populateConfig(config *Config) *Config {
 		InitialPacketSize:                initialPacketSize,
 		DisablePathMTUDiscovery:          config.DisablePathMTUDiscovery,
 		EnableStreamResetPartialDelivery: config.EnableStreamResetPartialDelivery,
-		EnableAckFrequency:               config.EnableAckFrequency,
 		CongestionControl:                config.CongestionControl,
 		Allow0RTT:                        config.Allow0RTT,
 		Tracer:                           config.Tracer,
