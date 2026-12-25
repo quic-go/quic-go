@@ -54,7 +54,7 @@ const (
 	// When removing support for this codepoint, increment transportParameterMarshalingVersion
 	// to prevent 0-RTT resumption with tickets that remember it.
 	legacyResetStreamAtParameterID transportParameterID = 0x17f7586d2cb571
-	// https://datatracker.ietf.org/doc/draft-ietf-quic-ack-frequency/11/
+	// https://datatracker.ietf.org/doc/draft-ietf-quic-ack-frequency/14/
 	minAckDelayParameterID transportParameterID = 0xff04de1b
 )
 
