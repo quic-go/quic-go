@@ -3948,12 +3948,12 @@ func TestConnectionAckFrequency(t *testing.T) {
 		data, err := f.Append(nil, protocol.Version1)
 		require.NoError(t, err)
 
-		t.Setenv(disableAckFrequencyEnv, "true")
+		t.Setenv(enableAckFrequencyEnv, "")
 		tc := newServerTestConnection(t, nil, nil, false)
 		_, _, err = tc.conn.handleUnpackedShortHeaderPacket(protocol.ConnectionID{}, 42, data, protocol.ECNNon, now, nil)
 		require.ErrorIs(t, err, &qerr.TransportError{ErrorCode: qerr.FrameEncodingError, FrameType: uint64(ft)})
 
-		t.Setenv(disableAckFrequencyEnv, "")
+		t.Setenv(enableAckFrequencyEnv, "true")
 		tc = newServerTestConnection(t, nil, nil, false)
 		_, _, err = tc.conn.handleUnpackedShortHeaderPacket(protocol.ConnectionID{}, 42, data, protocol.ECNNon, now, nil)
 		require.NoError(t, err)
