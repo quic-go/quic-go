@@ -130,6 +130,8 @@ func configWithNonZeroNonFunctionFields(t *testing.T) *Config {
 			f.Set(reflect.ValueOf(true))
 		case "EnableStreamResetPartialDelivery":
 			f.Set(reflect.ValueOf(true))
+		case "EnableAckFrequency":
+			f.Set(reflect.ValueOf(true))
 		case "CongestionControl":
 			f.Set(reflect.ValueOf(CongestionControlPrague))
 		default:

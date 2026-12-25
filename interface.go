@@ -206,6 +206,9 @@ type Config struct {
 	// Enable QUIC Stream Resets with Partial Delivery.
 	// See https://datatracker.ietf.org/doc/html/draft-ietf-quic-reliable-stream-reset-09.
 	EnableStreamResetPartialDelivery bool
+	// Enable the QUIC Acknowledgment Frequency extension, which allows the peer to request less frequent ACKs.
+	// See https://datatracker.ietf.org/doc/html/draft-ietf-quic-ack-frequency-14.
+	EnableAckFrequency bool
 	// CongestionControl is the congestion control algorithm used for sending.
 	// The default is NewReno.
 	CongestionControl CongestionControlAlgorithm

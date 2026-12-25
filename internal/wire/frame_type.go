@@ -33,7 +33,7 @@ const (
 	FrameTypeHandshakeDone      FrameType = 0x1e
 	// https://datatracker.ietf.org/doc/draft-ietf-quic-reliable-stream-reset/09/
 	FrameTypeResetStreamAt FrameType = 0x24
-	// https://datatracker.ietf.org/doc/draft-ietf-quic-ack-frequency/11/
+	// https://datatracker.ietf.org/doc/draft-ietf-quic-ack-frequency/14/
 	FrameTypeAckFrequency FrameType = 0xaf
 	FrameTypeImmediateAck FrameType = 0x1f
 

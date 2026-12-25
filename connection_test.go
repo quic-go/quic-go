@@ -3938,6 +3938,27 @@ func testConnectionDatagrams(t *testing.T, enabled bool) {
 	require.Equal(t, []byte("bar"), d)
 }
 
+func TestConnectionAckFrequency(t *testing.T) {
+	now := monotime.Now()
+	// each of these frames causes the packet to be acknowledged immediately
+	for ft, f := range map[wire.FrameType]wire.Frame{
+		wire.FrameTypeAckFrequency: &wire.AckFrequencyFrame{AckElicitingThreshold: 0, RequestMaxAckDelay: ackhandler.MinAckDelay},
+		wire.FrameTypeImmediateAck: &wire.ImmediateAckFrame{},
+	} {
+		data, err := f.Append(nil, protocol.Version1)
+		require.NoError(t, err)
+
+		tc := newServerTestConnection(t, nil, nil, false)
+		_, _, err = tc.conn.handleUnpackedShortHeaderPacket(protocol.ConnectionID{}, 42, data, protocol.ECNNon, now, nil)
+		require.ErrorIs(t, err, &qerr.TransportError{ErrorCode: qerr.FrameEncodingError, FrameType: uint64(ft)})
+
+		tc = newServerTestConnection(t, nil, &Config{EnableAckFrequency: true}, false)
+		_, _, err = tc.conn.handleUnpackedShortHeaderPacket(protocol.ConnectionID{}, 42, data, protocol.ECNNon, now, nil)
+		require.NoError(t, err)
+		require.NotNil(t, tc.receivedPacketHandler().GetAckFrame(protocol.Encryption1RTT, now, true))
+	}
+}
+
 func TestConnectionSendEmptyDatagram(t *testing.T) {
 	tc := newServerTestConnection(t, nil, &Config{EnableDatagrams: true}, false)
 	require.NoError(t, tc.conn.handleTransportParameters(&wire.TransportParameters{
