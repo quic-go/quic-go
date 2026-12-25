@@ -1014,13 +1014,11 @@ func (c *Conn) handleHandshakeConfirmed(now monotime.Time) error {
 	return nil
 }
 
-const maxPacketsToProcess = 32
-
 func (c *Conn) handlePackets() (wasProcessed bool, _ error) {
 	// Process packets from the receivedPackets queue.
-	// Limit the number of packets to process to maxPacketsToProcess,
+	// Limit the number of packets to process to MaxPacketsToProcess,
 	// so we eventually get a chance to send out an ACK when receiving a lot of packets.
-	for range maxPacketsToProcess {
+	for range protocol.MaxPacketsToProcess {
 		p, path, ok := c.receivedPackets.Pop()
 		if !ok {
 			return wasProcessed, nil

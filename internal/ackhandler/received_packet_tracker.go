@@ -178,8 +178,9 @@ func (h *appDataReceivedPacketTracker) HandleAckFrequencyFrame(f *wire.AckFreque
 	h.nextAckFrequencySeq = f.SequenceNumber + 1
 	// The packet history holds at most MaxNumAckRanges ranges, and drops the oldest one if there are more.
 	// For example, if every other packet is lost, every packet we receive starts a new range.
-	// If the threshold was larger than that, we'd drop ranges before sending an ACK for them.
-	h.ackElicitingThreshold = int(min(f.AckElicitingThreshold, protocol.MaxNumAckRanges-1))
+	// After reaching the threshold, we might process another MaxPacketsToProcess packets before sending an ACK.
+	// With a larger threshold, we'd drop ranges before sending an ACK for them.
+	h.ackElicitingThreshold = int(min(f.AckElicitingThreshold, protocol.MaxNumAckRanges-protocol.MaxPacketsToProcess))
 	h.maxAckDelay = f.RequestMaxAckDelay - protocol.TimerGranularity
 	h.reorderingThreshold = f.ReorderingThreshold
 	return nil

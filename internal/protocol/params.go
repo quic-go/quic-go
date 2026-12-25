@@ -93,6 +93,10 @@ const MinStreamFrameSize ByteCount = 128
 // in a single byte varint.
 const MaxNumAckRanges = 64
 
+// MaxPacketsToProcess is the maximum number of received packets that a connection processes
+// before it gets a chance to send an ACK.
+const MaxPacketsToProcess = 32
+
 // DefaultConnectionIDLength is the connection ID length that is used for multiplexed connections
 // if no other value is configured.
 const DefaultConnectionIDLength = 4
