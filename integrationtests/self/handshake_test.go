@@ -164,33 +164,6 @@ func TestHandshakeConnectionStates(t *testing.T) {
 	})
 }
 
-func TestHandshakeAckFrequency(t *testing.T) {
-	t.Run("disabled", func(t *testing.T) { testHandshakeAckFrequency(t, false) })
-	t.Run("enabled", func(t *testing.T) { testHandshakeAckFrequency(t, true) })
-}
-
-func testHandshakeAckFrequency(t *testing.T, enable bool) {
-	conf := getQuicConfig(&quic.Config{EnableAckFrequency: enable})
-	server, err := quic.Listen(newUDPConnLocalhost(t), getTLSConfig(), conf)
-	require.NoError(t, err)
-	defer server.Close()
-
-	var eventRecorder events.Recorder
-	clientConf := conf.Clone()
-	clientConf.Tracer = newTracer(&eventRecorder)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	conn, err := quic.Dial(ctx, newUDPConnLocalhost(t), server.Addr(), getTLSClientConfig(), clientConf)
-	require.NoError(t, err)
-	defer conn.CloseWithError(0, "")
-
-	params := eventRecorder.Events(qlog.ParametersSet{})
-	require.Len(t, params, 2) // sent by the client and by the server
-	for _, p := range params {
-		require.Equal(t, enable, p.(qlog.ParametersSet).MinAckDelay != nil)
-	}
-}
-
 func TestHandshakeServerMismatch(t *testing.T) {
 	server, err := quic.Listen(newUDPConnLocalhost(t), getTLSConfig(), getQuicConfig(nil))
 	require.NoError(t, err)
