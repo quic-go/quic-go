@@ -97,6 +97,8 @@ type appDataReceivedPacketTracker struct {
 	largestObserved protocol.PacketNumber
 	ignoreBelow     protocol.PacketNumber
 
+	lastPacketECNCE bool // the most recently received packet was ECN-CE marked
+
 	ackQueued bool // true if we need send a new ACK
 
 	nextAckFrequencySeq   uint64 // ACK_FREQUENCY frames with a smaller sequence number are obsolete
@@ -127,12 +129,14 @@ func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, 
 		h.largestObserved = pn
 		h.largestObservedRcvdTime = rcvTime
 	}
+	previousPacketECNCE := h.lastPacketECNCE
+	h.lastPacketECNCE = ecn == protocol.ECNCE
 	if !ackEliciting {
 		return nil
 	}
 	h.ackElicitingPacketsReceivedSinceLastAck++
 	isMissing := h.isMissing(pn)
-	if !h.ackQueued && h.shouldQueueACK(pn, ecn, isMissing) {
+	if !h.ackQueued && h.shouldQueueACK(pn, ecn, previousPacketECNCE, isMissing) {
 		h.QueueACK()
 	}
 	if !h.ackQueued {
@@ -211,7 +215,7 @@ func (h *appDataReceivedPacketTracker) hasNewMissingPackets() bool {
 	return highestMissing > h.lastAck.LargestAcked()-reorderingThreshold
 }
 
-func (h *appDataReceivedPacketTracker) shouldQueueACK(pn protocol.PacketNumber, ecn protocol.ECN, wasMissing bool) bool {
+func (h *appDataReceivedPacketTracker) shouldQueueACK(pn protocol.PacketNumber, ecn protocol.ECN, previousPacketECNCE, wasMissing bool) bool {
 	// Send an ACK if this packet was reported missing in an ACK sent before.
 	// Ack decimation with reordering relies on the timer to send an ACK, but if
 	// missing packets we reported in the previous ACK, send an ACK immediately.
@@ -235,8 +239,10 @@ func (h *appDataReceivedPacketTracker) shouldQueueACK(pn protocol.PacketNumber, 
 		return true
 	}
 
-	// queue an ACK if the packet was ECN-CE marked
-	if ecn == protocol.ECNCE {
+	// Queue an ACK if the packet was ECN-CE marked.
+	// If the threshold is larger than 1, only the first of multiple consecutive ECN-CE marked packets
+	// is acknowledged immediately (Section 6.3 of draft-ietf-quic-ack-frequency).
+	if ecn == protocol.ECNCE && (h.ackElicitingThreshold <= 1 || !previousPacketECNCE) {
 		h.logger.Debugf("\tQueuing ACK because the packet was ECN-CE marked.")
 		return true
 	}
