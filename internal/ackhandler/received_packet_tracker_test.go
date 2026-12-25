@@ -168,6 +168,28 @@ func TestAppDataReceivedPacketTrackerQueuesECNCE(t *testing.T) {
 	require.Nil(t, tr.GetAckFrame(now, true))
 	require.NoError(t, tr.ReceivedPacket(5, protocol.ECNCE, now, true))
 	require.NotNil(t, tr.GetAckFrame(now, true))
+
+	// if that packet is not ack-eliciting, the next ack-eliciting packet triggers the ACK
+	require.NoError(t, tr.ReceivedPacket(6, protocol.ECT0, now, true))
+	require.NoError(t, tr.ReceivedPacket(7, protocol.ECNCE, now, false))
+	require.Nil(t, tr.GetAckFrame(now, true))
+	require.NoError(t, tr.ReceivedPacket(8, protocol.ECT0, now, true))
+	require.NotNil(t, tr.GetAckFrame(now, true))
+
+	// ... unless the ECN-CE mark was already reported
+	require.NoError(t, tr.ReceivedPacket(9, protocol.ECT0, now, true))
+	require.NoError(t, tr.ReceivedPacket(10, protocol.ECNCE, now, false))
+	require.NotNil(t, tr.GetAckFrame(now, false))
+	require.NoError(t, tr.ReceivedPacket(11, protocol.ECT0, now, true))
+	require.Nil(t, tr.GetAckFrame(now, true))
+	require.NotNil(t, tr.GetAckFrame(now, false))
+
+	// ... or the threshold is 1
+	f = &wire.AckFrequencyFrame{SequenceNumber: 1, AckElicitingThreshold: 1, RequestMaxAckDelay: MaxAckDelay}
+	require.NoError(t, tr.HandleAckFrequencyFrame(f))
+	require.NoError(t, tr.ReceivedPacket(12, protocol.ECNCE, now, false))
+	require.NoError(t, tr.ReceivedPacket(13, protocol.ECT0, now, true))
+	require.Nil(t, tr.GetAckFrame(now, true))
 }
 
 func TestAppDataReceivedPacketTrackerMissingPackets(t *testing.T) {
