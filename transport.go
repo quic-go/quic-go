@@ -431,7 +431,7 @@ func (t *Transport) init(allowZeroLengthConnIDs bool) error {
 			if t.createdConn {
 				conn.Close()
 			} else {
-				// the application might keep using the conn after the listener is closed
+				// undo the deadline set by maybeStopListening, which has to stay set until listen returns
 				conn.SetReadDeadline(time.Time{})
 			}
 		}()
