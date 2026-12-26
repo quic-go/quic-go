@@ -430,6 +430,9 @@ func (t *Transport) init(allowZeroLengthConnIDs bool) error {
 
 			if t.createdConn {
 				conn.Close()
+			} else {
+				// the application might keep using the conn after the listener is closed
+				conn.SetReadDeadline(time.Time{})
 			}
 		}()
 		go t.runSendQueue()
