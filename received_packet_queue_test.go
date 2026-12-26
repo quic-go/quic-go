@@ -3,7 +3,6 @@ package quic
 import (
 	"testing"
 
-	"github.com/quic-go/quic-go/internal/protocol"
 	"github.com/quic-go/quic-go/internal/udp"
 
 	"github.com/stretchr/testify/require"
@@ -62,7 +61,7 @@ func TestReceivedPacketQueueLimits(t *testing.T) {
 
 	// the main and the side queue have their own limit
 	for _, h := range []*pathReceiver{h1, h2} {
-		for range protocol.MaxConnUnprocessedPackets {
+		for range maxConnUnprocessedPackets {
 			require.True(t, q.Push(receivedPacket{}, h))
 		}
 		require.False(t, q.Push(receivedPacket{}, h))
@@ -75,7 +74,7 @@ func TestReceivedPacketQueueLimits(t *testing.T) {
 		q.Pop()
 		n++
 	}
-	require.Equal(t, 2*protocol.MaxConnUnprocessedPackets, n)
+	require.Equal(t, 2*maxConnUnprocessedPackets, n)
 }
 
 func TestReceivedPacketQueueClear(t *testing.T) {

@@ -33,28 +33,28 @@ func setSendBuffer(c net.PacketConn) error {
 	// net.PacketConn interface and the SetWriteBuffer method.
 	// We have no way of checking if increasing the buffer size actually worked.
 	if syscallConn == nil {
-		return conn.SetWriteBuffer(desiredBufferSize)
+		return conn.SetWriteBuffer(DesiredBufferSize)
 	}
 
 	size, err := inspectWriteBuffer(syscallConn)
 	if errors.Is(err, errors.ErrUnsupported) {
 		// This platform can't report the buffer size, so we can't check if increasing it worked.
-		_ = conn.SetWriteBuffer(desiredBufferSize)
+		_ = conn.SetWriteBuffer(DesiredBufferSize)
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("failed to determine send buffer size: %w", err)
 	}
-	if size >= desiredBufferSize {
-		utils.DefaultLogger.Debugf("Conn has send buffer of %d kiB (wanted: at least %d kiB)", size/1024, desiredBufferSize/1024)
+	if size >= DesiredBufferSize {
+		utils.DefaultLogger.Debugf("Conn has send buffer of %d kiB (wanted: at least %d kiB)", size/1024, DesiredBufferSize/1024)
 		return nil
 	}
 	// Ignore the error. We check if we succeeded by querying the buffer size afterward.
-	_ = conn.SetWriteBuffer(desiredBufferSize)
+	_ = conn.SetWriteBuffer(DesiredBufferSize)
 	newSize, err := inspectWriteBuffer(syscallConn)
-	if newSize < desiredBufferSize {
+	if newSize < DesiredBufferSize {
 		// Try again with RCVBUFFORCE on Linux
-		_ = forceSetSendBuffer(syscallConn, desiredBufferSize)
+		_ = forceSetSendBuffer(syscallConn, DesiredBufferSize)
 		newSize, err = inspectWriteBuffer(syscallConn)
 		if err != nil {
 			return fmt.Errorf("failed to determine send buffer size: %w", err)
@@ -63,11 +63,11 @@ func setSendBuffer(c net.PacketConn) error {
 	if err != nil {
 		return fmt.Errorf("failed to determine send buffer size: %w", err)
 	}
-	if newSize < desiredBufferSize {
+	if newSize < DesiredBufferSize {
 		if newSize == size {
-			return fmt.Errorf("failed to increase send buffer size (wanted: %d kiB, got %d kiB)", desiredBufferSize/1024, newSize/1024)
+			return fmt.Errorf("failed to increase send buffer size (wanted: %d kiB, got %d kiB)", DesiredBufferSize/1024, newSize/1024)
 		}
-		return fmt.Errorf("failed to sufficiently increase send buffer size (was: %d kiB, wanted: %d kiB, got: %d kiB)", size/1024, desiredBufferSize/1024, newSize/1024)
+		return fmt.Errorf("failed to sufficiently increase send buffer size (was: %d kiB, wanted: %d kiB, got: %d kiB)", size/1024, DesiredBufferSize/1024, newSize/1024)
 	}
 	utils.DefaultLogger.Debugf("Increased send buffer size to %d kiB", newSize/1024)
 	return nil
