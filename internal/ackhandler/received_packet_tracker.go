@@ -100,6 +100,7 @@ type appDataReceivedPacketTracker struct {
 	ignoreBelow      protocol.PacketNumber
 
 	lastPacketECNCE bool // the most recently received packet was ECN-CE marked
+	pendingECNCEAck bool // the next ack-eliciting packet triggers an ACK, since an ECN-CE marked packet was received
 
 	ackQueued bool // true if we need send a new ACK
 
@@ -137,14 +138,19 @@ func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, 
 		h.largestObserved = pn
 		h.largestObservedRcvdTime = rcvTime
 	}
-	previousPacketECNCE := h.lastPacketECNCE
+	// If the threshold is larger than 1, only the first of multiple consecutive ECN-CE marked packets triggers an ACK.
+	// If that packet is not ack-eliciting, the next ack-eliciting packet triggers the ACK
+	// (Section 6.3 of draft-ietf-quic-ack-frequency).
+	if h.ackElicitingThreshold > 1 && ecn == protocol.ECNCE && !h.lastPacketECNCE {
+		h.pendingECNCEAck = true
+	}
 	h.lastPacketECNCE = ecn == protocol.ECNCE
 	if !ackEliciting {
 		return nil
 	}
 	h.ackElicitingPacketsReceivedSinceLastAck++
 	isMissing := h.isMissing(pn)
-	if !h.ackQueued && h.shouldQueueACK(pn, ecn, previousPacketECNCE, isMissing) {
+	if !h.ackQueued && h.shouldQueueACK(pn, ecn, isMissing) {
 		h.QueueACK()
 	}
 	if !h.ackQueued {
@@ -220,7 +226,7 @@ func (h *appDataReceivedPacketTracker) hasNewMissingPackets() bool {
 	return h.packetHistory.HighestMissingUpTo(h.largestObserved-h.reorderingThreshold) > largestReportedMissing
 }
 
-func (h *appDataReceivedPacketTracker) shouldQueueACK(pn protocol.PacketNumber, ecn protocol.ECN, previousPacketECNCE, wasMissing bool) bool {
+func (h *appDataReceivedPacketTracker) shouldQueueACK(pn protocol.PacketNumber, ecn protocol.ECN, wasMissing bool) bool {
 	// Send an ACK if this packet was reported missing in an ACK sent before.
 	// Ack decimation with reordering relies on the timer to send an ACK, but if
 	// missing packets we reported in the previous ACK, send an ACK immediately.
@@ -244,11 +250,9 @@ func (h *appDataReceivedPacketTracker) shouldQueueACK(pn protocol.PacketNumber, 
 		return true
 	}
 
-	// Queue an ACK if the packet was ECN-CE marked.
-	// If the threshold is larger than 1, only the first of multiple consecutive ECN-CE marked packets
-	// is acknowledged immediately (Section 6.3 of draft-ietf-quic-ack-frequency).
-	if ecn == protocol.ECNCE && (h.ackElicitingThreshold <= 1 || !previousPacketECNCE) {
-		h.logger.Debugf("\tQueuing ACK because the packet was ECN-CE marked.")
+	// If the threshold is 0 or 1, every ECN-CE marked packet triggers an ACK.
+	if h.pendingECNCEAck || (h.ackElicitingThreshold <= 1 && ecn == protocol.ECNCE) {
+		h.logger.Debugf("\tQueuing ACK because a packet was ECN-CE marked.")
 		return true
 	}
 	return false
@@ -275,6 +279,7 @@ func (h *appDataReceivedPacketTracker) GetAckFrame(now monotime.Time, onlyIfQueu
 	}
 	ack.DelayTime = max(0, now.Sub(h.largestObservedRcvdTime))
 	h.ackQueued = false
+	h.pendingECNCEAck = false
 	h.ackAlarm = 0
 	h.ackElicitingPacketsReceivedSinceLastAck = 0
 	return ack
