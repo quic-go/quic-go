@@ -2357,18 +2357,11 @@ func (c *Conn) handleCloseError(closeErr *closeError) {
 	var transportErrorCode *qlog.TransportErrorCode
 	var applicationErrorCode *qlog.ApplicationErrorCode
 	switch {
-	case errors.Is(e, qerr.ErrIdleTimeout),
-		errors.Is(e, qerr.ErrHandshakeTimeout):
-		trigger = qlog.ConnectionCloseTriggerIdleTimeout
-	case isStatelessReset:
-		trigger = qlog.ConnectionCloseTriggerStatelessReset
-	case isVersionNegotiation, isSwitchVersion:
-		trigger = qlog.ConnectionCloseTriggerVersionMismatch
-	case isApplicationError:
-		trigger = qlog.ConnectionCloseTriggerApplication
-		isRemoteClose = applicationErr.Remote
-		reason = applicationErr.ErrorMessage
-		applicationErrorCode = &applicationErr.ErrorCode
+	// The order matters: isTransportError has to be checked first.
+	// If a TLS callback fails, the TransportError wraps the error returned by the callback.
+	// This might be an error from a different QUIC connection. If it's a remote ApplicationError,
+	// checking isApplicationError first would make us treat this as a remote close,
+	// and we wouldn't send a CONNECTION_CLOSE.
 	case isTransportError:
 		//nolint:exhaustive // all other error codes are errors
 		switch transportErr.ErrorCode {
@@ -2382,6 +2375,18 @@ func (c *Conn) handleCloseError(closeErr *closeError) {
 		isRemoteClose = transportErr.Remote
 		reason = transportErr.ErrorMessage
 		transportErrorCode = &transportErr.ErrorCode
+	case errors.Is(e, qerr.ErrIdleTimeout),
+		errors.Is(e, qerr.ErrHandshakeTimeout):
+		trigger = qlog.ConnectionCloseTriggerIdleTimeout
+	case isStatelessReset:
+		trigger = qlog.ConnectionCloseTriggerStatelessReset
+	case isVersionNegotiation, isSwitchVersion:
+		trigger = qlog.ConnectionCloseTriggerVersionMismatch
+	case isApplicationError:
+		trigger = qlog.ConnectionCloseTriggerApplication
+		isRemoteClose = applicationErr.Remote
+		reason = applicationErr.ErrorMessage
+		applicationErrorCode = &applicationErr.ErrorCode
 	case closeErr.immediate:
 		e = closeErr.err
 	default:
