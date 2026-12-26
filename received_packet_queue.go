@@ -2,7 +2,9 @@ package quic
 
 import (
 	"sync"
+	"time"
 
+	"github.com/quic-go/quic-go/internal/monotime"
 	"github.com/quic-go/quic-go/internal/protocol"
 	"github.com/quic-go/quic-go/internal/udp"
 	"github.com/quic-go/quic-go/internal/utils/ringbuffer"
@@ -12,9 +14,14 @@ import (
 // It is the number of full-size packets that fit into the receive buffer we request for the socket.
 const maxConnUnprocessedPackets = udp.DesiredBufferSize / protocol.MaxPacketBufferSize
 
-// maxIdleQueueCap is the maximum capacity that a queue keeps once it is empty.
-// Otherwise, a single burst would increase the connection's memory consumption for its entire lifetime.
-const maxIdleQueueCap = 256
+// After a burst (more than maxIdleQueueCap queued packets), the queues keep their storage for burstStorageRetention,
+// since a fast transfer can fill and drain them many times per second.
+// It is released when popping a packet received later than that, so that a single burst doesn't increase
+// the connection's memory consumption for its entire lifetime.
+const (
+	maxIdleQueueCap       = 256
+	burstStorageRetention = 10 * time.Second
+)
 
 // A sidePacket is a packet received on a Transport other than the one of the active path.
 type sidePacket struct {
@@ -32,6 +39,8 @@ type receivedPacketQueue struct {
 	active *pathReceiver
 	main   ringbuffer.RingBuffer[receivedPacket]
 	side   ringbuffer.RingBuffer[sidePacket] // only allocated once a packet is received on a different Transport
+
+	lastBurst monotime.Time // receive time of the last packet queued during a burst
 }
 
 // Init initializes the queue.
@@ -52,13 +61,15 @@ func (q *receivedPacketQueue) Push(p receivedPacket, source *pathReceiver) bool 
 			return false
 		}
 		q.main.PushBack(p)
-		return true
+	} else {
+		if q.side.Len() >= maxConnUnprocessedPackets {
+			return false
+		}
+		q.side.PushBack(sidePacket{receivedPacket: p, source: source})
 	}
-
-	if q.side.Len() >= maxConnUnprocessedPackets {
-		return false
+	if max(q.main.Len(), q.side.Len()) > maxIdleQueueCap {
+		q.lastBurst = p.rcvTime
 	}
-	q.side.PushBack(sidePacket{receivedPacket: p, source: source})
 	return true
 }
 
@@ -76,7 +87,7 @@ func (q *receivedPacketQueue) Pop() (_ receivedPacket, path pathID, ok bool) {
 
 	if !q.side.Empty() {
 		p := q.side.PopFront()
-		q.side.Trim(maxIdleQueueCap)
+		q.trim(p.rcvTime)
 		if p.source == q.active {
 			return p.receivedPacket, activePathID, true
 		}
@@ -84,10 +95,18 @@ func (q *receivedPacketQueue) Pop() (_ receivedPacket, path pathID, ok bool) {
 	}
 	if !q.main.Empty() {
 		p := q.main.PopFront()
-		q.main.Trim(maxIdleQueueCap)
+		q.trim(p.rcvTime)
 		return p, activePathID, true
 	}
 	return receivedPacket{}, activePathID, false
+}
+
+func (q *receivedPacketQueue) trim(now monotime.Time) {
+	if now.Sub(q.lastBurst) < burstStorageRetention {
+		return
+	}
+	q.main.Trim(maxIdleQueueCap)
+	q.side.Trim(maxIdleQueueCap)
 }
 
 func (q *receivedPacketQueue) Empty() bool {
@@ -110,7 +129,6 @@ func (q *receivedPacketQueue) SwapActive(active *pathReceiver) (prev *pathReceiv
 	for !q.main.Empty() {
 		q.side.PushBack(sidePacket{receivedPacket: q.main.PopFront(), source: prev})
 	}
-	q.main.Trim(maxIdleQueueCap)
 	q.active = active
 	return prev
 }
