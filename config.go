@@ -58,8 +58,8 @@ func populateConfig(config *Config) *Config {
 	if len(versions) == 0 {
 		versions = protocol.SupportedVersions
 	}
-	// about 73 years, small enough that calculating deadlines doesn't overflow
-	const maxTimeout = 1 << 61
+	// leave enough room to double the timeout and add it to the current time without overflowing
+	const maxTimeout = 1 << 61 // about 73 years
 	handshakeIdleTimeout := protocol.DefaultHandshakeIdleTimeout
 	if config.HandshakeIdleTimeout != 0 {
 		handshakeIdleTimeout = min(config.HandshakeIdleTimeout, maxTimeout)
