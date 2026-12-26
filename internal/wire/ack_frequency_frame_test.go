@@ -20,7 +20,7 @@ func TestParseAckFrequency(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(0xdeadbeef), frame.SequenceNumber)
 	require.Equal(t, uint64(0xcafe), frame.AckElicitingThreshold)
-	require.Equal(t, 16383999*time.Microsecond, frame.RequestMaxAckDelay)
+	require.Equal(t, 16383999*time.Microsecond, frame.RequestedMaxAckDelay)
 	require.Equal(t, protocol.PacketNumber(12345), frame.ReorderingThreshold)
 	require.Equal(t, len(data), l)
 }
@@ -56,7 +56,7 @@ func TestWriteAckFrequencyFrame(t *testing.T) {
 	frame := &AckFrequencyFrame{
 		SequenceNumber:        0xdecafbad,
 		AckElicitingThreshold: 0xdeadbeef,
-		RequestMaxAckDelay:    12345 * time.Microsecond,
+		RequestedMaxAckDelay:  12345 * time.Microsecond,
 		ReorderingThreshold:   1337,
 	}
 	b, err := frame.Append(nil, protocol.Version1)

@@ -87,7 +87,7 @@ func TestAppDataReceivedPacketTrackerAckEverySecondPacket(t *testing.T) {
 
 func TestAppDataReceivedPacketTrackerAckElicitingThreshold(t *testing.T) {
 	tr := newAppDataReceivedPacketTracker(utils.DefaultLogger)
-	f := &wire.AckFrequencyFrame{SequenceNumber: 0, AckElicitingThreshold: 4, RequestMaxAckDelay: 21 * time.Millisecond}
+	f := &wire.AckFrequencyFrame{SequenceNumber: 0, AckElicitingThreshold: 4, RequestedMaxAckDelay: 21 * time.Millisecond}
 	require.NoError(t, tr.HandleAckFrequencyFrame(f))
 
 	now := monotime.Now()
@@ -97,7 +97,7 @@ func TestAppDataReceivedPacketTrackerAckElicitingThreshold(t *testing.T) {
 		require.Equal(t, now.Add(20*time.Millisecond), tr.GetAlarmTimeout())
 	}
 	// a reduced max_ack_delay applies to the next packet
-	f = &wire.AckFrequencyFrame{SequenceNumber: 1, AckElicitingThreshold: 4, RequestMaxAckDelay: 11 * time.Millisecond}
+	f = &wire.AckFrequencyFrame{SequenceNumber: 1, AckElicitingThreshold: 4, RequestedMaxAckDelay: 11 * time.Millisecond}
 	require.NoError(t, tr.HandleAckFrequencyFrame(f))
 	require.NoError(t, tr.ReceivedPacket(3, protocol.ECNNon, now.Add(3*time.Millisecond), true))
 	require.Equal(t, now.Add(13*time.Millisecond), tr.GetAlarmTimeout())
@@ -128,17 +128,17 @@ func TestAppDataReceivedPacketTrackerAlarmTimeout(t *testing.T) {
 func TestAppDataReceivedPacketTrackerRequestedMaxAckDelay(t *testing.T) {
 	tr := newAppDataReceivedPacketTracker(utils.DefaultLogger)
 
-	f := &wire.AckFrequencyFrame{SequenceNumber: 0, AckElicitingThreshold: 1, RequestMaxAckDelay: 10 * time.Millisecond}
+	f := &wire.AckFrequencyFrame{SequenceNumber: 0, AckElicitingThreshold: 1, RequestedMaxAckDelay: 10 * time.Millisecond}
 	require.NoError(t, tr.HandleAckFrequencyFrame(f))
 	// a frame with the same sequence number is ignored
-	f = &wire.AckFrequencyFrame{SequenceNumber: 0, AckElicitingThreshold: 1, RequestMaxAckDelay: MinAckDelay}
+	f = &wire.AckFrequencyFrame{SequenceNumber: 0, AckElicitingThreshold: 1, RequestedMaxAckDelay: MinAckDelay}
 	require.NoError(t, tr.HandleAckFrequencyFrame(f))
 
 	now := monotime.Now()
 	require.NoError(t, tr.ReceivedPacket(1, protocol.ECNNon, now, true))
 	require.Equal(t, now.Add(10*time.Millisecond-protocol.TimerGranularity), tr.GetAlarmTimeout())
 
-	f = &wire.AckFrequencyFrame{SequenceNumber: 1, RequestMaxAckDelay: MinAckDelay - time.Microsecond}
+	f = &wire.AckFrequencyFrame{SequenceNumber: 1, RequestedMaxAckDelay: MinAckDelay - time.Microsecond}
 	require.ErrorIs(t,
 		tr.HandleAckFrequencyFrame(f),
 		&qerr.TransportError{ErrorCode: qerr.ProtocolViolation, FrameType: uint64(wire.FrameTypeAckFrequency)},
@@ -159,7 +159,7 @@ func TestAppDataReceivedPacketTrackerQueuesECNCE(t *testing.T) {
 	require.NotNil(t, tr.GetAckFrame(monotime.Now(), true))
 
 	// with a threshold larger than 1, only the first one is
-	f := &wire.AckFrequencyFrame{AckElicitingThreshold: 10, RequestMaxAckDelay: MaxAckDelay}
+	f := &wire.AckFrequencyFrame{AckElicitingThreshold: 10, RequestedMaxAckDelay: MaxAckDelay}
 	require.NoError(t, tr.HandleAckFrequencyFrame(f))
 	now := monotime.Now()
 	require.NoError(t, tr.ReceivedPacket(3, protocol.ECNCE, now, true))
@@ -185,7 +185,7 @@ func TestAppDataReceivedPacketTrackerQueuesECNCE(t *testing.T) {
 	require.NotNil(t, tr.GetAckFrame(now, false))
 
 	// ... or the threshold is 1
-	f = &wire.AckFrequencyFrame{SequenceNumber: 1, AckElicitingThreshold: 1, RequestMaxAckDelay: MaxAckDelay}
+	f = &wire.AckFrequencyFrame{SequenceNumber: 1, AckElicitingThreshold: 1, RequestedMaxAckDelay: MaxAckDelay}
 	require.NoError(t, tr.HandleAckFrequencyFrame(f))
 	require.NoError(t, tr.ReceivedPacket(12, protocol.ECNCE, now, false))
 	require.NoError(t, tr.ReceivedPacket(13, protocol.ECT0, now, true))
@@ -238,7 +238,7 @@ func TestAppDataReceivedPacketTrackerReorderingThreshold(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tr := newAppDataReceivedPacketTracker(utils.DefaultLogger)
-			f := &wire.AckFrequencyFrame{AckElicitingThreshold: 100, RequestMaxAckDelay: MaxAckDelay, ReorderingThreshold: tc.threshold}
+			f := &wire.AckFrequencyFrame{AckElicitingThreshold: 100, RequestedMaxAckDelay: MaxAckDelay, ReorderingThreshold: tc.threshold}
 			require.NoError(t, tr.HandleAckFrequencyFrame(f))
 
 			var acks []protocol.PacketNumber

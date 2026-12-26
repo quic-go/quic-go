@@ -331,7 +331,7 @@ func TestFrameParserFrames(t *testing.T) {
 			frame: &AckFrequencyFrame{
 				SequenceNumber:        0x1337,
 				AckElicitingThreshold: 0x42,
-				RequestMaxAckDelay:    123 * time.Millisecond,
+				RequestedMaxAckDelay:  123 * time.Millisecond,
 				ReorderingThreshold:   0xcafe,
 			},
 		},
@@ -578,7 +578,7 @@ func TestFrameParserAckFrequencyUnsupported(t *testing.T) {
 		f := &AckFrequencyFrame{
 			SequenceNumber:        1337,
 			AckElicitingThreshold: 42,
-			RequestMaxAckDelay:    42 * time.Millisecond,
+			RequestedMaxAckDelay:  42 * time.Millisecond,
 			ReorderingThreshold:   1234,
 		}
 		b, err := f.Append(nil, protocol.Version1)
@@ -942,7 +942,7 @@ func FuzzFrames(f *testing.F) {
 		&AckFrequencyFrame{
 			SequenceNumber:        0x42,
 			AckElicitingThreshold: 10,
-			RequestMaxAckDelay:    25 * time.Millisecond,
+			RequestedMaxAckDelay:  25 * time.Millisecond,
 			ReorderingThreshold:   5,
 		},
 		&ImmediateAckFrame{},
@@ -1122,8 +1122,8 @@ func checkFrameInvariants(t *testing.T, frame Frame) {
 			t.Fatal("RESET_STREAM frame with a FinalSize smaller than the ReliableSize")
 		}
 	case *AckFrequencyFrame:
-		if f.RequestMaxAckDelay < 0 || f.RequestMaxAckDelay > maxRequestMaxAckDelay {
-			t.Fatalf("ACK_FREQUENCY frame with an invalid RequestMaxAckDelay: %s", f.RequestMaxAckDelay)
+		if f.RequestedMaxAckDelay < 0 || f.RequestedMaxAckDelay > maxRequestedMaxAckDelay {
+			t.Fatalf("ACK_FREQUENCY frame with an invalid RequestedMaxAckDelay: %s", f.RequestedMaxAckDelay)
 		}
 	}
 }
