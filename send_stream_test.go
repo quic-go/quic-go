@@ -870,6 +870,8 @@ func TestSendStreamClose(t *testing.T) {
 	str.closeForShutdown(errors.New("goodbye"))
 	_, err = strWithTimeout.Write([]byte("foobar"))
 	require.ErrorIs(t, err, ErrStreamClosed)
+	require.ErrorIs(t, str.TryWriteAll([]byte("foobar")), ErrStreamClosed)
+	str.CancelWrite(1234) // doesn't queue a RESET_STREAM frame
 }
 
 func TestSendStreamImmediateClose(t *testing.T) {
