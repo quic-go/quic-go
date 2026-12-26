@@ -170,11 +170,11 @@ func (s *SendStream) tryWriteAll(p []byte) (bool /* is newly completed */, bool 
 		s.cancellationFlagged = true
 		return s.isNewlyCompleted(), false, s.resetErr
 	}
-	if s.shutdownErr != nil {
-		return false, false, s.shutdownErr
-	}
 	if s.finishedWriting {
 		return false, false, ErrStreamClosed
+	}
+	if s.shutdownErr != nil {
+		return false, false, s.shutdownErr
 	}
 	if len(p) == 0 {
 		return false, false, nil
@@ -228,11 +228,11 @@ func (s *SendStream) write(p []byte, limiter func(int) int) (bool /* is newly co
 		s.cancellationFlagged = true
 		return s.isNewlyCompleted(), 0, s.resetErr
 	}
-	if s.shutdownErr != nil {
-		return false, 0, s.shutdownErr
-	}
 	if s.finishedWriting {
 		return false, 0, ErrStreamClosed
+	}
+	if s.shutdownErr != nil {
+		return false, 0, s.shutdownErr
 	}
 	if !s.deadline.IsZero() && !monotime.Now().Before(s.deadline) {
 		return false, 0, errDeadline
@@ -928,7 +928,7 @@ func (s *SendStream) SetWriteDeadline(t time.Time) error {
 func (s *SendStream) closeForShutdown(err error) {
 	s.mutex.Lock()
 	s.completed = true
-	if s.shutdownErr == nil && !s.finishedWriting {
+	if s.shutdownErr == nil {
 		s.shutdownErr = err
 		s.returnFramesToPool()
 	}
