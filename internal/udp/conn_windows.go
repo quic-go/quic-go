@@ -77,4 +77,4 @@ func IsRecvMsgSizeErr(err error) bool {
 	return errors.Is(err, windows.WSAEMSGSIZE)
 }
 
-const desiredBufferSize = 7 << 20 // 7 MiB
+const DesiredBufferSize = 7 << 20 // 7 MiB

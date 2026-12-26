@@ -31,28 +31,28 @@ func setReceiveBuffer(c net.PacketConn) error {
 	// net.PacketConn interface and the SetReadBuffer method.
 	// We have no way of checking if increasing the buffer size actually worked.
 	if syscallConn == nil {
-		return conn.SetReadBuffer(desiredBufferSize)
+		return conn.SetReadBuffer(DesiredBufferSize)
 	}
 
 	size, err := inspectReadBuffer(syscallConn)
 	if errors.Is(err, errors.ErrUnsupported) {
 		// This platform can't report the buffer size, so we can't check if increasing it worked.
-		_ = conn.SetReadBuffer(desiredBufferSize)
+		_ = conn.SetReadBuffer(DesiredBufferSize)
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("failed to determine receive buffer size: %w", err)
 	}
-	if size >= desiredBufferSize {
-		utils.DefaultLogger.Debugf("Conn has receive buffer of %d kiB (wanted: at least %d kiB)", size/1024, desiredBufferSize/1024)
+	if size >= DesiredBufferSize {
+		utils.DefaultLogger.Debugf("Conn has receive buffer of %d kiB (wanted: at least %d kiB)", size/1024, DesiredBufferSize/1024)
 		return nil
 	}
 	// Ignore the error. We check if we succeeded by querying the buffer size afterward.
-	_ = conn.SetReadBuffer(desiredBufferSize)
+	_ = conn.SetReadBuffer(DesiredBufferSize)
 	newSize, err := inspectReadBuffer(syscallConn)
-	if newSize < desiredBufferSize {
+	if newSize < DesiredBufferSize {
 		// Try again with RCVBUFFORCE on Linux
-		_ = forceSetReceiveBuffer(syscallConn, desiredBufferSize)
+		_ = forceSetReceiveBuffer(syscallConn, DesiredBufferSize)
 		newSize, err = inspectReadBuffer(syscallConn)
 		if err != nil {
 			return fmt.Errorf("failed to determine receive buffer size: %w", err)
@@ -61,11 +61,11 @@ func setReceiveBuffer(c net.PacketConn) error {
 	if err != nil {
 		return fmt.Errorf("failed to determine receive buffer size: %w", err)
 	}
-	if newSize < desiredBufferSize {
+	if newSize < DesiredBufferSize {
 		if newSize == size {
-			return fmt.Errorf("failed to increase receive buffer size (wanted: %d kiB, got %d kiB)", desiredBufferSize/1024, newSize/1024)
+			return fmt.Errorf("failed to increase receive buffer size (wanted: %d kiB, got %d kiB)", DesiredBufferSize/1024, newSize/1024)
 		}
-		return fmt.Errorf("failed to sufficiently increase receive buffer size (was: %d kiB, wanted: %d kiB, got: %d kiB)", size/1024, desiredBufferSize/1024, newSize/1024)
+		return fmt.Errorf("failed to sufficiently increase receive buffer size (was: %d kiB, wanted: %d kiB, got: %d kiB)", size/1024, DesiredBufferSize/1024, newSize/1024)
 	}
 	utils.DefaultLogger.Debugf("Increased receive buffer size to %d kiB", newSize/1024)
 	return nil
