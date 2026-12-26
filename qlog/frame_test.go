@@ -140,14 +140,14 @@ func TestAckFrequencyFrame(t *testing.T) {
 		&AckFrequencyFrame{
 			SequenceNumber:        1337,
 			AckElicitingThreshold: 123,
-			RequestMaxAckDelay:    42 * time.Millisecond,
+			RequestedMaxAckDelay:  42 * time.Millisecond,
 			ReorderingThreshold:   1234,
 		},
 		`{
 			"frame_type": "ack_frequency",
 			"sequence_number": 1337,
 			"ack_eliciting_threshold": 123,
-			"request_max_ack_delay": 42,
+			"requested_max_ack_delay": 42,
 			"reordering_threshold": 1234
 		}`,
 	)

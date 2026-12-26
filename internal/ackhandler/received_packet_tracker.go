@@ -171,11 +171,11 @@ func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, 
 func (h *appDataReceivedPacketTracker) HandleAckFrequencyFrame(f *wire.AckFrequencyFrame) error {
 	// Section 4 of draft-ietf-quic-ack-frequency requires closing the connection
 	// if the requested value is smaller than the min_ack_delay that we advertised.
-	if f.RequestMaxAckDelay < MinAckDelay {
+	if f.RequestedMaxAckDelay < MinAckDelay {
 		return &qerr.TransportError{
 			ErrorCode:    qerr.ProtocolViolation,
 			FrameType:    uint64(wire.FrameTypeAckFrequency),
-			ErrorMessage: fmt.Sprintf("invalid Requested Max Ack Delay: %s (min_ack_delay: %s)", f.RequestMaxAckDelay, MinAckDelay),
+			ErrorMessage: fmt.Sprintf("invalid Requested Max Ack Delay: %s (min_ack_delay: %s)", f.RequestedMaxAckDelay, MinAckDelay),
 		}
 	}
 	if f.SequenceNumber < h.nextAckFrequencySeq {
@@ -186,7 +186,7 @@ func (h *appDataReceivedPacketTracker) HandleAckFrequencyFrame(f *wire.AckFreque
 	// For example, if every other packet is lost, every packet we receive starts a new range.
 	// If the threshold was larger than that, we'd drop ranges before sending an ACK for them.
 	h.ackElicitingThreshold = int(min(f.AckElicitingThreshold, protocol.MaxNumAckRanges-1))
-	h.maxAckDelay = f.RequestMaxAckDelay - protocol.TimerGranularity
+	h.maxAckDelay = f.RequestedMaxAckDelay - protocol.TimerGranularity
 	h.reorderingThreshold = f.ReorderingThreshold
 	return nil
 }
