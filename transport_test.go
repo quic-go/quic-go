@@ -195,6 +195,18 @@ func TestTransportSingleUseStopsAfterLastConnRemoved(t *testing.T) {
 	})
 }
 
+func TestTransportSingleUseStopsBeforeListenerCloseReturns(t *testing.T) {
+	tr := &Transport{Conn: newUDPConnLocalhost(t), isSingleUse: true}
+	ln, err := tr.Listen(&tls.Config{}, nil)
+	require.NoError(t, err)
+	require.NoError(t, ln.Close())
+	select {
+	case <-tr.listening:
+	default:
+		t.Fatal("still listening")
+	}
+}
+
 func TestTransportSingleUseConnClosedAfterListener(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		_, conn, closeFn := newSimnetLink(t, 10*time.Millisecond)

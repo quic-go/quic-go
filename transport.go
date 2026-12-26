@@ -489,15 +489,18 @@ func (t *Transport) Close() error {
 
 func (t *Transport) closeServer() {
 	t.mutex.Lock()
-	defer t.mutex.Unlock()
-
 	t.server = nil
 	if t.isSingleUse {
 		t.serverClosed = true
 	}
-
-	if len(t.handlers) == 0 {
+	stop := t.isSingleUse && len(t.handlers) == 0
+	if stop {
 		t.maybeStopListening()
+	}
+	t.mutex.Unlock()
+
+	if stop {
+		<-t.listening // wait until listening returns
 	}
 }
 
