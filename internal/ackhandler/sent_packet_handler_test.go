@@ -582,15 +582,19 @@ func testSentPacketHandlerAmplificationLimitServer(t *testing.T, addressValidate
 
 func TestSentPacketHandlerAmplificationLimitClient(t *testing.T) {
 	t.Run("handshake ACK", func(t *testing.T) {
-		testSentPacketHandlerAmplificationLimitClient(t, false)
+		testSentPacketHandlerAmplificationLimitClient(t, false, false)
+	})
+
+	t.Run("handshake ACK, with 0-RTT packet in flight", func(t *testing.T) {
+		testSentPacketHandlerAmplificationLimitClient(t, true, false)
 	})
 
 	t.Run("drop Handshake without ACK", func(t *testing.T) {
-		testSentPacketHandlerAmplificationLimitClient(t, true)
+		testSentPacketHandlerAmplificationLimitClient(t, false, true)
 	})
 }
 
-func testSentPacketHandlerAmplificationLimitClient(t *testing.T, dropHandshake bool) {
+func testSentPacketHandlerAmplificationLimitClient(t *testing.T, with0RTT, dropHandshake bool) {
 	var eventRecorder events.Recorder
 	sph := NewSentPacketHandler(
 		0,
@@ -609,6 +613,9 @@ func testSentPacketHandlerAmplificationLimitClient(t *testing.T, dropHandshake b
 	require.Equal(t, SendAny, sph.SendMode(monotime.Now()))
 	pn := sph.PopPacketNumber(protocol.PacketNumberSpaceInitial)
 	sph.SentPacket(monotime.Now(), pn, protocol.InvalidPacketNumber, nil, []Frame{{Frame: &wire.PingFrame{}}}, protocol.EncryptionInitial, protocol.ECNNon, 999, false, false)
+	if with0RTT {
+		sph.SentPacket(monotime.Now(), sph.PopPacketNumber(protocol.PacketNumberSpaceAppData), protocol.InvalidPacketNumber, nil, []Frame{{Frame: &wire.PingFrame{}}}, protocol.Encryption0RTT, protocol.ECNNon, 999, false, false)
+	}
 	// it's not surprising that the loss detection timer is set, as this packet might be lost...
 	require.NotZero(t, sph.GetLossDetectionTimeout())
 	// ... but it's still set after receiving an ACK for this packet,
