@@ -108,6 +108,8 @@ type sentPacketHandler struct {
 
 	ignorePacketsBelow func(protocol.PacketNumber)
 
+	ackFrequency *ackFrequencySender // nil if no ACK_FREQUENCY frames are sent
+
 	ackedPackets []packetWithPacketNumber // to avoid allocations in detectAndRemoveAckedPackets
 
 	bytesInFlight protocol.ByteCount
@@ -1151,6 +1153,18 @@ func (h *sentPacketHandler) PopPacketNumber(space protocol.PacketNumberSpace) pr
 		}
 	}
 	return pn
+}
+
+func (h *sentPacketHandler) EnableAckFrequency() {
+	h.ackFrequency = newAckFrequencySender()
+}
+
+func (h *sentPacketHandler) GetAckFrequencyFrame(maxLen protocol.ByteCount, v protocol.Version) (Frame, bool) {
+	if h.ackFrequency == nil {
+		return Frame{}, false
+	}
+	// requesting the peer's own max_ack_delay doesn't change the PTO
+	return h.ackFrequency.GetFrame(h.congestion.AckElicitingThreshold(), h.rttStats.MaxAckDelay(), maxLen, v)
 }
 
 func (h *sentPacketHandler) SendMode(now monotime.Time) SendMode {

@@ -41,6 +41,44 @@ func (m *MockSendAlgorithm) EXPECT() *MockSendAlgorithmMockRecorder {
 	return m.recorder
 }
 
+// AckElicitingThreshold mocks base method.
+func (m *MockSendAlgorithm) AckElicitingThreshold() uint64 {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AckElicitingThreshold")
+	ret0, _ := ret[0].(uint64)
+	return ret0
+}
+
+// AckElicitingThreshold indicates an expected call of AckElicitingThreshold.
+func (mr *MockSendAlgorithmMockRecorder) AckElicitingThreshold() *MockSendAlgorithmAckElicitingThresholdCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AckElicitingThreshold", reflect.TypeOf((*MockSendAlgorithm)(nil).AckElicitingThreshold))
+	return &MockSendAlgorithmAckElicitingThresholdCall{Call: call}
+}
+
+// MockSendAlgorithmAckElicitingThresholdCall wrap *gomock.Call
+type MockSendAlgorithmAckElicitingThresholdCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockSendAlgorithmAckElicitingThresholdCall) Return(arg0 uint64) *MockSendAlgorithmAckElicitingThresholdCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockSendAlgorithmAckElicitingThresholdCall) Do(f func() uint64) *MockSendAlgorithmAckElicitingThresholdCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockSendAlgorithmAckElicitingThresholdCall) DoAndReturn(f func() uint64) *MockSendAlgorithmAckElicitingThresholdCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // CanSend mocks base method.
 func (m *MockSendAlgorithm) CanSend(bytesInFlight protocol.ByteCount) bool {
 	m.ctrl.T.Helper()

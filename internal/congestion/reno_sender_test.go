@@ -98,6 +98,18 @@ func TestRenoSenderStartup(t *testing.T) {
 	require.False(t, sender.sender.CanSend(sender.bytesInFlight))
 }
 
+func TestRenoSenderAckElicitingThreshold(t *testing.T) {
+	for cwnd, expected := range map[protocol.ByteCount]uint64{20: 1, 200: 7, 1000: 9} {
+		sender := newRenoSender(utils.NewRTTStats(), maxDatagramSize, cwnd*maxDatagramSize, false, nil)
+		require.Equal(t, uint64(1), sender.AckElicitingThreshold())
+		sender.OnCongestionEvent(0) // exit slow start, and reduce the congestion window to 70%
+		require.Equal(t, expected, sender.AckElicitingThreshold())
+	}
+	prague := newRenoSender(utils.NewRTTStats(), maxDatagramSize, 1000*maxDatagramSize, true, nil)
+	prague.OnCongestionEvent(0)
+	require.Equal(t, uint64(1), prague.AckElicitingThreshold())
+}
+
 func TestRenoSenderPacing(t *testing.T) {
 	sender := newTestRenoSender()
 

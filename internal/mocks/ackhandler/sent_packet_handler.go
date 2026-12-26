@@ -117,6 +117,81 @@ func (c *MockSentPacketHandlerECNModeCall) DoAndReturn(f func(bool) protocol.ECN
 	return c
 }
 
+// EnableAckFrequency mocks base method.
+func (m *MockSentPacketHandler) EnableAckFrequency() {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "EnableAckFrequency")
+}
+
+// EnableAckFrequency indicates an expected call of EnableAckFrequency.
+func (mr *MockSentPacketHandlerMockRecorder) EnableAckFrequency() *MockSentPacketHandlerEnableAckFrequencyCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EnableAckFrequency", reflect.TypeOf((*MockSentPacketHandler)(nil).EnableAckFrequency))
+	return &MockSentPacketHandlerEnableAckFrequencyCall{Call: call}
+}
+
+// MockSentPacketHandlerEnableAckFrequencyCall wrap *gomock.Call
+type MockSentPacketHandlerEnableAckFrequencyCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockSentPacketHandlerEnableAckFrequencyCall) Return() *MockSentPacketHandlerEnableAckFrequencyCall {
+	c.Call = c.Call.Return()
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockSentPacketHandlerEnableAckFrequencyCall) Do(f func()) *MockSentPacketHandlerEnableAckFrequencyCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockSentPacketHandlerEnableAckFrequencyCall) DoAndReturn(f func()) *MockSentPacketHandlerEnableAckFrequencyCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
+// GetAckFrequencyFrame mocks base method.
+func (m *MockSentPacketHandler) GetAckFrequencyFrame(maxLen protocol.ByteCount, v protocol.Version) (ackhandler.Frame, bool) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetAckFrequencyFrame", maxLen, v)
+	ret0, _ := ret[0].(ackhandler.Frame)
+	ret1, _ := ret[1].(bool)
+	return ret0, ret1
+}
+
+// GetAckFrequencyFrame indicates an expected call of GetAckFrequencyFrame.
+func (mr *MockSentPacketHandlerMockRecorder) GetAckFrequencyFrame(maxLen, v any) *MockSentPacketHandlerGetAckFrequencyFrameCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAckFrequencyFrame", reflect.TypeOf((*MockSentPacketHandler)(nil).GetAckFrequencyFrame), maxLen, v)
+	return &MockSentPacketHandlerGetAckFrequencyFrameCall{Call: call}
+}
+
+// MockSentPacketHandlerGetAckFrequencyFrameCall wrap *gomock.Call
+type MockSentPacketHandlerGetAckFrequencyFrameCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockSentPacketHandlerGetAckFrequencyFrameCall) Return(arg0 ackhandler.Frame, arg1 bool) *MockSentPacketHandlerGetAckFrequencyFrameCall {
+	c.Call = c.Call.Return(arg0, arg1)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockSentPacketHandlerGetAckFrequencyFrameCall) Do(f func(protocol.ByteCount, protocol.Version) (ackhandler.Frame, bool)) *MockSentPacketHandlerGetAckFrequencyFrameCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockSentPacketHandlerGetAckFrequencyFrameCall) DoAndReturn(f func(protocol.ByteCount, protocol.Version) (ackhandler.Frame, bool)) *MockSentPacketHandlerGetAckFrequencyFrameCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // GetLossDetectionTimeout mocks base method.
 func (m *MockSentPacketHandler) GetLossDetectionTimeout() monotime.Time {
 	m.ctrl.T.Helper()

@@ -1467,6 +1467,40 @@ func TestSentPacketHandlerCongestion(t *testing.T) {
 	require.Equal(t, protocol.ByteCount(2000), sph.(*sentPacketHandler).getBytesInFlight())
 }
 
+func TestSentPacketHandlerAckFrequency(t *testing.T) {
+	const maxAckDelay = 42 * time.Millisecond
+	rttStats := utils.NewRTTStats()
+	rttStats.SetMaxAckDelay(maxAckDelay)
+	sph := NewSentPacketHandler(0, 1200, rttStats, &utils.ConnectionStats{}, true, false, congestion.AlgorithmNewReno, nil, protocol.PerspectiveClient, nil, utils.DefaultLogger)
+	cong := mocks.NewMockSendAlgorithm(gomock.NewController(t))
+	sph.(*sentPacketHandler).congestion = cong
+	getFrame := func(threshold uint64) (Frame, bool) {
+		cong.EXPECT().AckElicitingThreshold().Return(threshold)
+		return sph.GetAckFrequencyFrame(protocol.MaxByteCount, protocol.Version1)
+	}
+
+	_, ok := sph.GetAckFrequencyFrame(protocol.MaxByteCount, protocol.Version1)
+	require.False(t, ok)
+	sph.EnableAckFrequency()
+	// the default value doesn't need to be requested
+	_, ok = getFrame(1)
+	require.False(t, ok)
+	f, ok := getFrame(5)
+	require.True(t, ok)
+	require.Equal(t, &wire.AckFrequencyFrame{AckElicitingThreshold: 5, RequestedMaxAckDelay: maxAckDelay, ReorderingThreshold: 1}, f.Frame)
+	// only one frame is in flight at a time
+	_, ok = getFrame(1)
+	require.False(t, ok)
+	// a lost frame is replaced by a frame with the current value
+	f.Handler.OnLost(f.Frame)
+	f, ok = getFrame(5)
+	require.True(t, ok)
+	require.Equal(t, &wire.AckFrequencyFrame{SequenceNumber: 1, AckElicitingThreshold: 5, RequestedMaxAckDelay: maxAckDelay, ReorderingThreshold: 1}, f.Frame)
+	f.Handler.OnAcked(f.Frame)
+	_, ok = getFrame(5)
+	require.False(t, ok)
+}
+
 func TestSentPacketHandlerRetry(t *testing.T) {
 	t.Run("long RTT measurement", func(t *testing.T) {
 		testSentPacketHandlerRetry(t, time.Second, time.Second)
