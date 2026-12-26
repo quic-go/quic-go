@@ -52,6 +52,20 @@ func TestClear(t *testing.T) {
 	require.Equal(t, 3, r.PopFront())
 }
 
+func TestTrim(t *testing.T) {
+	var r RingBuffer[int]
+	r.Init(4)
+	r.PushBack(1)
+	r.Trim(3) // not empty
+	require.Equal(t, 1, r.PopFront())
+	r.Trim(4) // not larger than the maximum capacity
+	require.Equal(t, 4, cap(r.ring))
+	r.Trim(3)
+	require.Zero(t, cap(r.ring))
+	r.PushBack(2)
+	require.Equal(t, 2, r.PopFront())
+}
+
 func TestDeleteFunc(t *testing.T) {
 	var r RingBuffer[int]
 	r.Init(4)
