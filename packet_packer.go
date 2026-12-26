@@ -25,7 +25,7 @@ type packer interface {
 	PackCoalescedPacket(onlyAck bool, maxPacketSize protocol.ByteCount, now monotime.Time, v protocol.Version) (*coalescedPacket, error)
 	PackAckOnlyPacket(maxPacketSize protocol.ByteCount, now monotime.Time, v protocol.Version) (shortHeaderPacket, *udp.PacketBuffer, error)
 	AppendPacket(_ *udp.PacketBuffer, maxPacketSize protocol.ByteCount, now monotime.Time, v protocol.Version) (shortHeaderPacket, error)
-	PackPTOProbePacket(_ protocol.EncryptionLevel, _ protocol.ByteCount, addPingIfEmpty bool, now monotime.Time, v protocol.Version) (*coalescedPacket, error)
+	PackPTOProbePacket(_ protocol.EncryptionLevel, _ protocol.ByteCount, addPingIfEmpty, immediateAck bool, now monotime.Time, v protocol.Version) (*coalescedPacket, error)
 	PackConnectionClose(*qerr.TransportError, protocol.ByteCount, protocol.Version) (*coalescedPacket, error)
 	PackApplicationClose(*qerr.ApplicationError, protocol.ByteCount, protocol.Version) (*coalescedPacket, error)
 	PackPathProbePacket(protocol.ConnectionID, []ackhandler.Frame, protocol.Version) (shortHeaderPacket, *udp.PacketBuffer, error)
@@ -33,8 +33,6 @@ type packer interface {
 
 	SetToken([]byte)
 	SetMaxDatagramFrameSize(protocol.ByteCount)
-	// EnableImmediateAck must only be called if the peer sent the min_ack_delay transport parameter.
-	EnableImmediateAck()
 }
 
 type sealer interface {
@@ -142,7 +140,6 @@ type packetPacker struct {
 	token []byte
 
 	maxDatagramFrameSize protocol.ByteCount // the peer's max_datagram_frame_size
-	sendImmediateAck     bool               // send IMMEDIATE_ACK frames in 1-RTT PTO probe packets
 
 	pnManager     packetNumberManager
 	framer        frameSource
@@ -754,11 +751,12 @@ func (p *packetPacker) PackPTOProbePacket(
 	encLevel protocol.EncryptionLevel,
 	maxPacketSize protocol.ByteCount,
 	addPingIfEmpty bool,
+	immediateAck bool, // only used for 1-RTT packets
 	now monotime.Time,
 	v protocol.Version,
 ) (*coalescedPacket, error) {
 	if encLevel == protocol.Encryption1RTT {
-		return p.packPTOProbePacket1RTT(maxPacketSize, addPingIfEmpty, now, v)
+		return p.packPTOProbePacket1RTT(maxPacketSize, addPingIfEmpty, immediateAck, now, v)
 	}
 
 	var sealer handshake.LongHeaderSealer
@@ -812,7 +810,7 @@ func (p *packetPacker) PackPTOProbePacket(
 	return packet, nil
 }
 
-func (p *packetPacker) packPTOProbePacket1RTT(maxPacketSize protocol.ByteCount, addPingIfEmpty bool, now monotime.Time, v protocol.Version) (*coalescedPacket, error) {
+func (p *packetPacker) packPTOProbePacket1RTT(maxPacketSize protocol.ByteCount, addPingIfEmpty, immediateAck bool, now monotime.Time, v protocol.Version) (*coalescedPacket, error) {
 	s, err := p.cryptoSetup.Get1RTTSealer()
 	if err != nil {
 		return nil, err
@@ -822,9 +820,9 @@ func (p *packetPacker) packPTOProbePacket1RTT(maxPacketSize protocol.ByteCount, 
 	pn, pnLen := p.pnManager.PeekPacketNumber(protocol.PacketNumberSpaceAppData)
 	hdrLen := wire.ShortHeaderLen(connID, pnLen)
 	maxPayloadSize := maxPacketSize - protocol.ByteCount(s.Overhead()) - hdrLen
-	immediateAck := &wire.ImmediateAckFrame{}
-	if p.sendImmediateAck {
-		maxPayloadSize -= immediateAck.Length(v)
+	immediateAckFrame := &wire.ImmediateAckFrame{}
+	if immediateAck {
+		maxPayloadSize -= immediateAckFrame.Length(v)
 	}
 	pl := p.maybeGetAppDataPacket(maxPayloadSize, false, true, now, v)
 	if pl.length == 0 {
@@ -835,10 +833,10 @@ func (p *packetPacker) packPTOProbePacket1RTT(maxPacketSize protocol.ByteCount, 
 		pl.frames = append(pl.frames, ackhandler.Frame{Frame: ping, Handler: emptyHandler{}})
 		pl.length += ping.Length(v)
 	}
-	if p.sendImmediateAck {
+	if immediateAck {
 		// Without this frame, the peer might delay the ACK for the probe packet by up to its max_ack_delay.
-		pl.frames = slices.Insert(pl.frames, 0, ackhandler.Frame{Frame: immediateAck}) // DATAGRAM frames have to be last
-		pl.length += immediateAck.Length(v)
+		pl.frames = slices.Insert(pl.frames, 0, ackhandler.Frame{Frame: immediateAckFrame}) // DATAGRAM frames have to be last
+		pl.length += immediateAckFrame.Length(v)
 	}
 	buffer := udp.GetPacketBuffer()
 	packet := &coalescedPacket{buffer: buffer}
@@ -1070,10 +1068,6 @@ func (p *packetPacker) SetToken(token []byte) {
 // SetMaxDatagramFrameSize sets the peer's max_datagram_frame_size.
 func (p *packetPacker) SetMaxDatagramFrameSize(size protocol.ByteCount) {
 	p.maxDatagramFrameSize = size
-}
-
-func (p *packetPacker) EnableImmediateAck() {
-	p.sendImmediateAck = true
 }
 
 type emptyHandler struct{}

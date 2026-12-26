@@ -2596,9 +2596,6 @@ func (c *Conn) applyTransportParameters() {
 	c.frameParser.SetAckDelayExponent(params.AckDelayExponent)
 	c.framer.UpdateSendWindow(params.InitialMaxData)
 	c.rttStats.SetMaxAckDelay(params.MaxAckDelay)
-	if enableAckFrequency && params.MinAckDelay != nil {
-		c.packer.EnableImmediateAck()
-	}
 	c.connIDGenerator.SetMaxActiveConnIDs(params.ActiveConnectionIDLimit)
 	if params.StatelessResetToken != nil {
 		c.connIDManager.SetStatelessResetToken(*params.StatelessResetToken)
@@ -2874,6 +2871,7 @@ func (c *Conn) maybeSendAckOnlyPacket(now monotime.Time) error {
 
 func (c *Conn) sendProbePacket(sendMode ackhandler.SendMode, now monotime.Time) error {
 	var encLevel protocol.EncryptionLevel
+	var immediateAck bool
 	//nolint:exhaustive // We only need to handle the PTO send modes here.
 	switch sendMode {
 	case ackhandler.SendPTOInitial:
@@ -2882,6 +2880,8 @@ func (c *Conn) sendProbePacket(sendMode ackhandler.SendMode, now monotime.Time) 
 		encLevel = protocol.EncryptionHandshake
 	case ackhandler.SendPTOAppData:
 		encLevel = protocol.Encryption1RTT
+		// The peer sends the min_ack_delay transport parameter if it supports the ACK frequency extension.
+		immediateAck = enableAckFrequency && c.peerParams.Load().MinAckDelay != nil
 	default:
 		return fmt.Errorf("connection BUG: unexpected send mode: %d", sendMode)
 	}
@@ -2893,14 +2893,14 @@ func (c *Conn) sendProbePacket(sendMode ackhandler.SendMode, now monotime.Time) 
 			break
 		}
 		var err error
-		packet, err = c.packer.PackPTOProbePacket(encLevel, c.maxPacketSize(), false, now, c.version)
+		packet, err = c.packer.PackPTOProbePacket(encLevel, c.maxPacketSize(), false, immediateAck, now, c.version)
 		if err != nil {
 			return err
 		}
 	}
 	if packet == nil {
 		var err error
-		packet, err = c.packer.PackPTOProbePacket(encLevel, c.maxPacketSize(), true, now, c.version)
+		packet, err = c.packer.PackPTOProbePacket(encLevel, c.maxPacketSize(), true, immediateAck, now, c.version)
 		if err != nil {
 			return err
 		}
