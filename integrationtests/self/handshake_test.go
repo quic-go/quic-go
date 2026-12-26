@@ -231,13 +231,22 @@ func TestHandshakeCipherSuites(t *testing.T) {
 }
 
 func TestTLSGetConfigForClientError(t *testing.T) {
+	t.Run("local error", func(t *testing.T) {
+		testTLSGetConfigForClientError(t, errors.New("nope"))
+	})
+	t.Run("error from another QUIC connection", func(t *testing.T) {
+		testTLSGetConfigForClientError(t, fmt.Errorf("nope: %w", &quic.ApplicationError{Remote: true}))
+	})
+}
+
+func testTLSGetConfigForClientError(t *testing.T, callbackErr error) {
 	tr := &quic.Transport{Conn: newUDPConnLocalhost(t)}
 	addTracer(tr)
 	defer tr.Close()
 
 	tlsConf := &tls.Config{
 		GetConfigForClient: func(info *tls.ClientHelloInfo) (*tls.Config, error) {
-			return nil, errors.New("nope")
+			return nil, callbackErr
 		},
 	}
 	ln, err := tr.Listen(tlsConf, getQuicConfig(nil))
