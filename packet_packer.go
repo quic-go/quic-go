@@ -108,6 +108,7 @@ func (p *longHeaderPacket) IsAckEliciting() bool { return ackhandler.HasAckElici
 type packetNumberManager interface {
 	PeekPacketNumber(protocol.PacketNumberSpace) (protocol.PacketNumber, protocol.PacketNumberLen)
 	PopPacketNumber(protocol.PacketNumberSpace) protocol.PacketNumber
+	GetAckFrequencyFrame(maxLen protocol.ByteCount, v protocol.Version) (ackhandler.Frame, bool)
 }
 
 type sealingManager interface {
@@ -649,6 +650,13 @@ func (p *packetPacker) composeNextPacket(
 			ack.Truncate(maxPayloadSize, v)
 			pl.ack = ack
 			pl.length += ack.Length(v)
+		}
+		// don't send a packet just for the ACK_FREQUENCY frame
+		if hasData || hasCryptoData || (p.datagramQueue != nil && p.datagramQueue.Peek() != nil) {
+			if f, ok := p.pnManager.GetAckFrequencyFrame(maxPayloadSize-pl.length, v); ok {
+				pl.frames = append(pl.frames, f)
+				pl.length += f.Frame.Length(v)
+			}
 		}
 	}
 
