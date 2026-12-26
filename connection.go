@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"reflect"
 	"slices"
 	"strconv"
@@ -364,6 +365,9 @@ var newConnection = func(
 	} else {
 		params.MaxDatagramFrameSize = protocol.InvalidByteCount
 	}
+	if isAckFrequencyEnabledUsingEnv() {
+		params.MinAckDelay = new(ackhandler.MinAckDelay)
+	}
 	if s.qlogger != nil {
 		s.qlogTransportParameters(params, protocol.PerspectiveServer)
 	}
@@ -501,6 +505,9 @@ var newClientConnection = func(
 	} else {
 		params.MaxDatagramFrameSize = protocol.InvalidByteCount
 	}
+	if isAckFrequencyEnabledUsingEnv() {
+		params.MinAckDelay = new(ackhandler.MinAckDelay)
+	}
 	if s.qlogger != nil {
 		s.qlogTransportParameters(params, protocol.PerspectiveClient)
 	}
@@ -523,6 +530,13 @@ var newClientConnection = func(
 	return w
 }
 
+const enableAckFrequencyEnv = "QUIC_GO_ENABLE_ACK_FREQUENCY"
+
+func isAckFrequencyEnabledUsingEnv() bool {
+	enabled, err := strconv.ParseBool(os.Getenv(enableAckFrequencyEnv))
+	return err == nil && enabled
+}
+
 // r is the pathReceiver for the Transport that the connection was dialed or accepted on.
 func (c *Conn) preSetup(r *pathReceiver) {
 	c.largestRcvdAppData = protocol.InvalidPacketNumber
@@ -531,7 +545,7 @@ func (c *Conn) preSetup(r *pathReceiver) {
 	c.frameParser = *wire.NewFrameParser(
 		c.config.EnableDatagrams,
 		c.config.EnableStreamResetPartialDelivery,
-		false, // ACK_FREQUENCY is not supported yet
+		isAckFrequencyEnabledUsingEnv(),
 	)
 	c.rttStats = utils.NewRTTStats()
 	c.connFlowController = newConnectionFlowController(
