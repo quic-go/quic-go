@@ -435,6 +435,9 @@ func (t *Transport) init(allowZeroLengthConnIDs bool) error {
 
 			if t.createdConn {
 				conn.Close()
+			} else {
+				// undo the deadline set by maybeStopListening, which has to stay set until listen returns
+				conn.SetReadDeadline(time.Time{})
 			}
 		}()
 		go t.runSendQueue()

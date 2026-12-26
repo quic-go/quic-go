@@ -158,7 +158,7 @@ func TestTransportAndDialConcurrentClose(t *testing.T) {
 
 func TestTransportSingleUseStopsAfterLastConnRemoved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		_, conn, closeFn := newSimnetLink(t, 10*time.Millisecond)
+		peer, conn, closeFn := newSimnetLink(t, 10*time.Millisecond)
 		defer closeFn()
 
 		tr := &Transport{Conn: conn, isSingleUse: true}
@@ -184,6 +184,14 @@ func TestTransportSingleUseStopsAfterLastConnRemoved(t *testing.T) {
 		default:
 			t.Fatal("still listening")
 		}
+
+		// the application can keep using the conn
+		_, err = peer.WriteTo([]byte("foobar"), conn.LocalAddr())
+		require.NoError(t, err)
+		b := make([]byte, 10)
+		n, _, err := conn.ReadFrom(b)
+		require.NoError(t, err)
+		require.Equal(t, "foobar", string(b[:n]))
 	})
 }
 
