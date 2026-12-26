@@ -507,6 +507,9 @@ func writeTrailers(wr io.Writer, trailers http.Header, streamID quic.StreamID, q
 	if qlogger != nil {
 		qlogCreatedHeadersFrame(qlogger, streamID, len(b), buf.Len(), headerFields)
 	}
-	_, err := wr.Write(b)
-	return true, err
+	// the write deadline might expire after the entire frame was written
+	if n, err := wr.Write(b); n < len(b) {
+		return true, err
+	}
+	return true, nil
 }
