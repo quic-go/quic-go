@@ -1065,7 +1065,11 @@ func (h *sentPacketHandler) OnLossDetectionTimeout(now monotime.Time) error {
 	// However, there's no way to reset the timer in the connection.
 	// When OnLossDetectionTimeout is called, we therefore need to make sure that there are
 	// actually packets outstanding.
-	if h.bytesInFlight == 0 && !h.peerCompletedAddressValidation {
+	//
+	// The server might be blocked by the amplification limit. RFC 9002, Section 6.2.2.1 requires the client
+	// to send a probe packet in that case, even if no Initial or Handshake packets are outstanding.
+	// 0-RTT packets might still be in flight, but they don't have a PTO timer before the handshake is confirmed.
+	if !h.peerCompletedAddressValidation && !h.hasOutstandingCryptoPackets() {
 		h.ptoCount++
 		if h.qlogger != nil {
 			h.qlogger.RecordEvent(qlog.PTOCountUpdated{PTOCount: h.ptoCount})
@@ -1076,7 +1080,7 @@ func (h *sentPacketHandler) OnLossDetectionTimeout(now monotime.Time) error {
 		} else if h.handshakePackets != nil {
 			h.ptoMode = SendPTOHandshake
 		} else {
-			return errors.New("sentPacketHandler BUG: PTO fired, but bytes_in_flight is 0 and Initial and Handshake already dropped")
+			return errors.New("sentPacketHandler BUG: PTO fired, but Initial and Handshake already dropped")
 		}
 		return nil
 	}
