@@ -16,7 +16,7 @@ const (
 	renoBeta                   = 0.7 // Reno backoff factor.
 	minCongestionWindowPackets = 2
 	initialCongestionWindow    = 32
-	// Request 16 ACKs per congestion window, but at least one ACK for every 10 packets.
+	// request 16 ACKs per congestion window, but at least one ACK for every 10 packets
 	acksPerCongestionWindow = 16
 	maxPacketsPerAck        = 10
 )
@@ -179,7 +179,7 @@ func (c *renoSender) GetCongestionWindow() protocol.ByteCount {
 }
 
 func (c *renoSender) AckElicitingThreshold() uint64 {
-	// Slow start needs frequent ACKs to grow the congestion window, and Prague to respond to CE marks.
+	// slow start needs frequent ACKs to grow the congestion window, and Prague to respond to CE marks
 	if c.inSlowStart() || c.prague != nil {
 		return 1
 	}

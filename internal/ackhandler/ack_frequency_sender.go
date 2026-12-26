@@ -21,7 +21,7 @@ func newAckFrequencySender() *ackFrequencySender {
 	return &ackFrequencySender{threshold: defaultAckElicitingThreshold}
 }
 
-// GetFrame returns an ACK_FREQUENCY frame if the threshold differs from the last value sent.
+// GetFrame returns an ACK_FREQUENCY frame if the threshold differs from the last value sent
 func (s *ackFrequencySender) GetFrame(threshold uint64, maxAckDelay time.Duration, maxLen protocol.ByteCount, v protocol.Version) (Frame, bool) {
 	if s.inFlight || threshold == s.threshold {
 		return Frame{}, false

@@ -32,7 +32,7 @@ type SentPacketHandler interface {
 	PeekPacketNumber(protocol.PacketNumberSpace) (protocol.PacketNumber, protocol.PacketNumberLen)
 	PopPacketNumber(protocol.PacketNumberSpace) protocol.PacketNumber
 
-	// EnableAckFrequency must only be called if the peer sent the min_ack_delay transport parameter.
+	// EnableAckFrequency must only be called if the peer sent the min_ack_delay transport parameter
 	EnableAckFrequency()
 	GetAckFrequencyFrame(maxLen protocol.ByteCount, v protocol.Version) (Frame, bool)
 

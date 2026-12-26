@@ -1163,7 +1163,7 @@ func (h *sentPacketHandler) GetAckFrequencyFrame(maxLen protocol.ByteCount, v pr
 	if h.ackFrequency == nil {
 		return Frame{}, false
 	}
-	// Requesting the peer's own max_ack_delay doesn't change the PTO.
+	// requesting the peer's own max_ack_delay doesn't change the PTO
 	return h.ackFrequency.GetFrame(h.congestion.AckElicitingThreshold(), h.rttStats.MaxAckDelay(), maxLen, v)
 }
 

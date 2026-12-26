@@ -2580,7 +2580,7 @@ func (c *Conn) checkVersionInformation(vi wire.VersionInformation) error {
 	return nil
 }
 
-// The ACK frequency extension is not enabled yet.
+// the ACK frequency extension is not enabled yet
 const enableAckFrequency = false
 
 func (c *Conn) applyTransportParameters() {
