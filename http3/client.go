@@ -171,8 +171,21 @@ func (c *ClientConn) openRequestStream(ctx context.Context, reqDone chan<- struc
 	), nil
 }
 
-func (c *ClientConn) handleUnidirectionalStream(str *quic.ReceiveStream) {
-	c.rawConn.handleUnidirectionalStream(str, false)
+// handleUnidirectionalStreams accepts and handles unidirectional streams until the connection is closed.
+func (c *ClientConn) handleUnidirectionalStreams() {
+	// accepted streams might only be handled after the connection was closed
+	c.rawConn.AddQlogProducer()
+	defer c.rawConn.RemoveQlogProducer()
+
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for {
+		str, err := c.conn.AcceptUniStream(context.Background())
+		if err != nil {
+			return
+		}
+		wg.Go(func() { c.rawConn.handleUnidirectionalStream(str, false) })
+	}
 }
 
 func (c *ClientConn) handleControlStream(str *quic.ReceiveStream, fp *frameParser) {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptrace"
+	"os"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -83,6 +84,19 @@ func (s *Stream) Read(b []byte) (int, error) {
 	s.addQlogProducer()
 	defer s.removeQlogProducer()
 
+	n, err := s.read(b)
+	if isPermanentReadError(err) {
+		s.CancelRead(quic.StreamErrorCode(ErrCodeRequestCanceled))
+	}
+	return n, err
+}
+
+// isPermanentReadError reports whether the rest of the stream can't be read after this error.
+func isPermanentReadError(err error) bool {
+	return err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrDeadlineExceeded)
+}
+
+func (s *Stream) read(b []byte) (int, error) {
 	if !s.frameParser.HasMoreData() {
 	parseLoop:
 		for {
@@ -170,7 +184,6 @@ func (s *Stream) nextHeadersFrame(errCode ErrCode) (*headersFrame, error) {
 	if err != nil {
 		if errors.Is(err, errPriorityUpdateForPush) {
 			s.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeFrameUnexpected), "")
-			return nil, err
 		}
 		s.CancelRead(quic.StreamErrorCode(errCode))
 		s.CancelWrite(quic.StreamErrorCode(errCode))
@@ -179,6 +192,7 @@ func (s *Stream) nextHeadersFrame(errCode ErrCode) (*headersFrame, error) {
 	hf, ok := frame.(*headersFrame)
 	if !ok {
 		s.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeFrameUnexpected), "expected first frame to be a HEADERS frame")
+		s.CancelRead(quic.StreamErrorCode(ErrCodeFrameUnexpected))
 		return nil, errors.New("http3: expected first frame to be a HEADERS frame")
 	}
 	return hf, nil
@@ -609,6 +623,9 @@ func (s *RequestStream) sendRequestHeader(req *http.Request) error {
 	// RFC 8441, Section 3 allows Extended CONNECT only once the server's SETTINGS enabled it.
 	if isExtendedConnectRequest(req) {
 		if err := s.conn.WaitForExtendedConnect(s.str.Context()); err != nil {
+			// the server might already have sent data on this stream
+			s.CancelRead(quic.StreamErrorCode(ErrCodeRequestCanceled))
+			s.CancelWrite(quic.StreamErrorCode(ErrCodeRequestCanceled))
 			return maybeReplaceError(err)
 		}
 	}

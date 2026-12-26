@@ -91,6 +91,7 @@ func TestStreamReadDataFrames(t *testing.T) {
 	eventRecorder.Clear()
 
 	// invalid frame
+	qstr.EXPECT().CancelRead(quic.StreamErrorCode(ErrCodeRequestCanceled))
 	buf.Write([]byte("invalid"))
 	_, err = str.Read([]byte{0})
 	require.Error(t, err)
@@ -145,6 +146,7 @@ func TestStreamInvalidFrame(t *testing.T) {
 			qstr.EXPECT().StreamID().Return(quic.StreamID(42)).AnyTimes()
 			qstr.EXPECT().Write(gomock.Any()).DoAndReturn(buf.Write).AnyTimes()
 			qstr.EXPECT().Read(gomock.Any()).DoAndReturn(buf.Read).AnyTimes()
+			qstr.EXPECT().CancelRead(quic.StreamErrorCode(ErrCodeRequestCanceled))
 			clientConn, serverConn := newConnPair(t)
 
 			str := newStream(
@@ -319,6 +321,47 @@ func TestStreamQlogWriteAfterConnectionClose(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestStreamQlogReadAfterConnectionClose(t *testing.T) {
+	clientConn, serverConn := newConnPair(t)
+	rec := &closeTrackingRecorder{closed: make(chan struct{})}
+	conn := newRawConn(clientConn, false, math.MaxInt, func() {}, nopControlStrHandler, rec, nil)
+	qstr, err := clientConn.OpenStream()
+	require.NoError(t, err)
+	str := newStream(conn.TrackStream(qstr), conn, nil, rec)
+	_, err = str.Write([]byte("request"))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	serverStr, err := serverConn.AcceptStream(ctx)
+	require.NoError(t, err)
+	_, err = serverStr.Write(getDataFrame([]byte("foobar")))
+	require.NoError(t, err)
+	_, err = writeTrailers(serverStr, http.Header{"Foo": {"bar"}}, serverStr.StreamID(), nil)
+	require.NoError(t, err)
+	require.NoError(t, serverStr.Close())
+	_, err = qstr.Peek(make([]byte, 1000)) // wait for the FIN
+	require.ErrorIs(t, err, io.EOF)
+
+	clientConn.CloseWithError(0, "")
+	select {
+	case <-rec.closed:
+		t.Fatal("qlogger closed before the stream was read")
+	case <-time.After(scaleDuration(10 * time.Millisecond)):
+	}
+
+	// closeTrackingRecorder panics if an event is recorded after Close
+	data, err := io.ReadAll(str)
+	require.NoError(t, err)
+	require.Equal(t, "foobar", string(data))
+	require.Equal(t, http.Header{"Foo": {"bar"}}, str.receivedTrailer())
+	select {
+	case <-rec.closed:
+	case <-time.After(time.Second):
+		t.Fatal("timeout")
+	}
+}
+
 func TestStreamTryWriteAll(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	qstr := NewMockDatagramStream(mockCtrl)
@@ -389,6 +432,8 @@ func TestRequestStream(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	cancel(&quic.StreamError{StreamID: 42, ErrorCode: 1337})
 	qstr.EXPECT().Context().Return(ctx)
+	qstr.EXPECT().CancelRead(quic.StreamErrorCode(ErrCodeRequestCanceled))
+	qstr.EXPECT().CancelWrite(quic.StreamErrorCode(ErrCodeRequestCanceled))
 	connectReq := httptest.NewRequest(http.MethodConnect, "https://quic-go.net", nil)
 	connectReq.Proto = "connect"
 	require.ErrorIs(t, str.SendRequestHeader(connectReq), &Error{ErrorCode: 1337})

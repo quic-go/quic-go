@@ -80,10 +80,21 @@ func (c *RawServerConn) HandleRequestStream(str *quic.Stream) {
 	// HTTP/3 handles this stream, so the peer can replace it as soon as it completes.
 	str.ReleaseStreamCredit()
 	// the handler can produce qlog events until it returns, even after the connection was closed
-	c.rawConn.AddQlogProducer()
+	if !c.rawConn.AddQlogProducer() {
+		return // the connection was closed
+	}
 	defer c.rawConn.RemoveQlogProducer()
 	hstr := c.rawConn.TrackStream(str)
 	c.handleRequestStream(hstr)
+}
+
+func (c *RawServerConn) addQlogProducer() { c.rawConn.AddQlogProducer() }
+
+// removeQlogProducer blocks until the qlogger was closed if it removed the last producer.
+func (c *RawServerConn) removeQlogProducer() {
+	if c.rawConn.ReleaseQlogProducer() {
+		c.qlogger.Close()
+	}
 }
 
 func (c *RawServerConn) openControlStream(settings *settingsFrame) (*quic.SendStream, error) {

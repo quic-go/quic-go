@@ -564,6 +564,29 @@ func TestClientConnectIgnoresContentLength(t *testing.T) {
 	require.Equal(t, []byte("foobar"), body)
 }
 
+func TestRequestStreamInvalidGzip(t *testing.T) {
+	var buf bytes.Buffer
+	mockCtrl := gomock.NewController(t)
+	str := NewMockDatagramStream(mockCtrl)
+	str.EXPECT().StreamID().AnyTimes()
+	str.EXPECT().Write(gomock.Any()).DoAndReturn(buf.Write).AnyTimes()
+	str.EXPECT().Read(gomock.Any()).DoAndReturn(buf.Read).AnyTimes()
+	conn := newRawConn(nil, false, 1000, nil, nil, nil, nil)
+	rstr := newRequestStream(newStream(str, conn, nil, nil), conn, newRequestWriter(), nil, false)
+	require.NoError(t, rstr.SendRequestHeader(httptest.NewRequest(http.MethodGet, "https://www.example.com", nil)))
+	buf.Reset()
+	rw := newResponseWriter(newStream(str, conn, nil, nil), conn, http.MethodGet, nil)
+	rw.Header().Set("Content-Encoding", "gzip")
+	rw.Write([]byte("not gzipped"))
+	rw.Flush()
+
+	rsp, err := rstr.ReadResponse()
+	require.NoError(t, err)
+	str.EXPECT().CancelRead(quic.StreamErrorCode(ErrCodeRequestCanceled))
+	_, err = io.ReadAll(rsp.Body)
+	require.ErrorIs(t, err, gzip.ErrHeader)
+}
+
 func testClientGzip(t *testing.T,
 	data []byte,
 	expectedRsp []byte,
