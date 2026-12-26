@@ -289,12 +289,16 @@ func (w *responseWriter) FlushError() error {
 }
 
 // Finish flushes the response after the handler returned.
-// If the response header wasn't sent yet, it adds the Content-Length, unless the status doesn't allow a body.
+// If the response header wasn't sent yet, it adds the Content-Length,
+// unless the status doesn't allow a body or the length is unknown.
 func (w *responseWriter) Finish() error {
 	_, haveCL := w.header["Content-Length"]
 	// without a final status, FlushError sends a 200
 	bodyAllowed := !w.headerComplete || bodyAllowedForStatus(w.status)
-	if !haveCL && !w.headerWritten && bodyAllowed {
+	// If the handler didn't write a body for a HEAD request, the length of the GET response is unknown.
+	// The Content-Length must not be sent unless it's the same as for GET (section 8.6 of RFC 9110).
+	lengthKnown := !w.isHead || w.numWritten > 0
+	if !haveCL && !w.headerWritten && bodyAllowed && lengthKnown {
 		w.header.Set("Content-Length", strconv.FormatInt(w.numWritten, 10))
 	}
 	return w.FlushError()
