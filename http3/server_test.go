@@ -954,6 +954,41 @@ func TestServerConcurrentServeAndClose(t *testing.T) {
 	}
 }
 
+func TestServerCloseCanceledConnContext(t *testing.T) {
+	connCtx, cancelConnCtx := context.WithCancel(context.Background())
+	tr := &quic.Transport{
+		Conn:        newUDPConnLocalhost(t),
+		ConnContext: func(context.Context, *quic.ClientInfo) (context.Context, error) { return connCtx, nil },
+	}
+	defer tr.Close()
+	ln, err := tr.ListenEarly(getTLSConfig(), nil)
+	require.NoError(t, err)
+	s := &Server{}
+	go s.ServeListener(ln)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	conn, err := quic.DialEarly(ctx, newUDPConnLocalhost(t), ln.Addr(), getTLSClientConfig(), nil)
+	require.NoError(t, err)
+	defer conn.CloseWithError(0, "")
+	_, err = conn.AcceptUniStream(ctx) // the server is now handling the connection
+	require.NoError(t, err)
+
+	// this doesn't close the connection
+	cancelConnCtx()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Close()
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("timeout")
+	}
+}
+
 func TestServerImmediateGracefulShutdown(t *testing.T) {
 	s := &Server{TLSConfig: testdata.GetTLSConfig()}
 	errChan := make(chan error, 1)
