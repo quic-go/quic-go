@@ -12,6 +12,10 @@ import (
 // It is the number of full-size packets that fit into the receive buffer we request for the socket.
 const maxConnUnprocessedPackets = udp.DesiredBufferSize / protocol.MaxPacketBufferSize
 
+// maxIdleQueueCap is the maximum capacity that a queue keeps once it is empty.
+// Otherwise, a single burst would increase the connection's memory consumption for its entire lifetime.
+const maxIdleQueueCap = 256
+
 // A sidePacket is a packet received on a Transport other than the one of the active path.
 type sidePacket struct {
 	receivedPacket
@@ -72,13 +76,16 @@ func (q *receivedPacketQueue) Pop() (_ receivedPacket, path pathID, ok bool) {
 
 	if !q.side.Empty() {
 		p := q.side.PopFront()
+		q.side.Trim(maxIdleQueueCap)
 		if p.source == q.active {
 			return p.receivedPacket, activePathID, true
 		}
 		return p.receivedPacket, p.source.id, true
 	}
 	if !q.main.Empty() {
-		return q.main.PopFront(), activePathID, true
+		p := q.main.PopFront()
+		q.main.Trim(maxIdleQueueCap)
+		return p, activePathID, true
 	}
 	return receivedPacket{}, activePathID, false
 }
@@ -103,6 +110,7 @@ func (q *receivedPacketQueue) SwapActive(active *pathReceiver) (prev *pathReceiv
 	for !q.main.Empty() {
 		q.side.PushBack(sidePacket{receivedPacket: q.main.PopFront(), source: prev})
 	}
+	q.main.Trim(maxIdleQueueCap)
 	q.active = active
 	return prev
 }
