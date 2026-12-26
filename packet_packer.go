@@ -837,7 +837,8 @@ func (p *packetPacker) packPTOProbePacket1RTT(maxPacketSize protocol.ByteCount, 
 		// If the peer supports the ACK frequency extension, we can speed up the recovery from a PTO
 		// by asking it to acknowledge this packet immediately.
 		// Otherwise, it might wait for up to its max_ack_delay before sending an ACK.
-		pl.frames = slices.Insert(pl.frames, 0, ackhandler.Frame{Frame: immediateAckFrame}) // DATAGRAM frames have to be last
+		// The frame is inserted before the DATAGRAM frames, since those have to be last.
+		pl.frames = slices.Insert(pl.frames, len(pl.frames)-pl.numDatagramFrames, ackhandler.Frame{Frame: immediateAckFrame})
 		pl.length += immediateAckFrame.Length(v)
 	}
 	buffer := udp.GetPacketBuffer()
