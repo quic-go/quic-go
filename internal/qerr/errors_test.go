@@ -14,6 +14,7 @@ import (
 
 func TestTransportError(t *testing.T) {
 	require.True(t, errors.Is(&TransportError{}, net.ErrClosed))
+	require.Equal(t, []error{net.ErrClosed}, (&TransportError{}).Unwrap())
 
 	require.True(t, errors.Is(
 		&TransportError{Remote: true, ErrorCode: 1, FrameType: 2},

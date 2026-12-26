@@ -27,7 +27,12 @@ type errTransportClosed struct {
 	err error
 }
 
-func (e *errTransportClosed) Unwrap() []error { return []error{net.ErrClosed, e.err} }
+func (e *errTransportClosed) Unwrap() []error {
+	if e.err == nil {
+		return []error{net.ErrClosed}
+	}
+	return []error{net.ErrClosed, e.err}
+}
 
 func (e *errTransportClosed) Error() string {
 	if e.err == nil {
