@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 
 	"github.com/quic-go/quic-go/internal/ackhandler"
 	"github.com/quic-go/quic-go/internal/handshake"
@@ -32,6 +33,8 @@ type packer interface {
 
 	SetToken([]byte)
 	SetMaxDatagramFrameSize(protocol.ByteCount)
+	// EnableImmediateAck must only be called if the peer sent the min_ack_delay transport parameter.
+	EnableImmediateAck()
 }
 
 type sealer interface {
@@ -139,6 +142,7 @@ type packetPacker struct {
 	token []byte
 
 	maxDatagramFrameSize protocol.ByteCount // the peer's max_datagram_frame_size
+	sendImmediateAck     bool               // send IMMEDIATE_ACK frames in 1-RTT PTO probe packets
 
 	pnManager     packetNumberManager
 	framer        frameSource
@@ -817,7 +821,12 @@ func (p *packetPacker) packPTOProbePacket1RTT(maxPacketSize protocol.ByteCount, 
 	connID := p.getDestConnID()
 	pn, pnLen := p.pnManager.PeekPacketNumber(protocol.PacketNumberSpaceAppData)
 	hdrLen := wire.ShortHeaderLen(connID, pnLen)
-	pl := p.maybeGetAppDataPacket(maxPacketSize-protocol.ByteCount(s.Overhead())-hdrLen, false, true, now, v)
+	maxPayloadSize := maxPacketSize - protocol.ByteCount(s.Overhead()) - hdrLen
+	immediateAck := &wire.ImmediateAckFrame{}
+	if p.sendImmediateAck {
+		maxPayloadSize -= immediateAck.Length(v)
+	}
+	pl := p.maybeGetAppDataPacket(maxPayloadSize, false, true, now, v)
 	if pl.length == 0 {
 		if !addPingIfEmpty {
 			return nil, nil
@@ -825,6 +834,11 @@ func (p *packetPacker) packPTOProbePacket1RTT(maxPacketSize protocol.ByteCount, 
 		ping := &wire.PingFrame{}
 		pl.frames = append(pl.frames, ackhandler.Frame{Frame: ping, Handler: emptyHandler{}})
 		pl.length += ping.Length(v)
+	}
+	if p.sendImmediateAck {
+		// Without this frame, the peer might delay the ACK for the probe packet by up to its max_ack_delay.
+		pl.frames = slices.Insert(pl.frames, 0, ackhandler.Frame{Frame: immediateAck}) // DATAGRAM frames have to be last
+		pl.length += immediateAck.Length(v)
 	}
 	buffer := udp.GetPacketBuffer()
 	packet := &coalescedPacket{buffer: buffer}
@@ -1056,6 +1070,10 @@ func (p *packetPacker) SetToken(token []byte) {
 // SetMaxDatagramFrameSize sets the peer's max_datagram_frame_size.
 func (p *packetPacker) SetMaxDatagramFrameSize(size protocol.ByteCount) {
 	p.maxDatagramFrameSize = size
+}
+
+func (p *packetPacker) EnableImmediateAck() {
+	p.sendImmediateAck = true
 }
 
 type emptyHandler struct{}

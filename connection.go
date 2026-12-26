@@ -2580,6 +2580,9 @@ func (c *Conn) checkVersionInformation(vi wire.VersionInformation) error {
 	return nil
 }
 
+// The ACK frequency extension is not enabled yet.
+const enableAckFrequency = false
+
 func (c *Conn) applyTransportParameters() {
 	params := c.peerParams.Load()
 	// Our local idle timeout will always be > 0.
@@ -2593,6 +2596,9 @@ func (c *Conn) applyTransportParameters() {
 	c.frameParser.SetAckDelayExponent(params.AckDelayExponent)
 	c.framer.UpdateSendWindow(params.InitialMaxData)
 	c.rttStats.SetMaxAckDelay(params.MaxAckDelay)
+	if enableAckFrequency && params.MinAckDelay != nil {
+		c.packer.EnableImmediateAck()
+	}
 	c.connIDGenerator.SetMaxActiveConnIDs(params.ActiveConnectionIDLimit)
 	if params.StatelessResetToken != nil {
 		c.connIDManager.SetStatelessResetToken(*params.StatelessResetToken)

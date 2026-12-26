@@ -1050,10 +1050,20 @@ func testPackProbePacket(t *testing.T, encLevel protocol.EncryptionLevel, perspe
 }
 
 func TestPack1RTTProbePacket(t *testing.T) {
+	t.Run("without IMMEDIATE_ACK", func(t *testing.T) { testPack1RTTProbePacket(t, false) })
+	t.Run("with IMMEDIATE_ACK", func(t *testing.T) { testPack1RTTProbePacket(t, true) })
+}
+
+func testPack1RTTProbePacket(t *testing.T, immediateAck bool) {
 	const maxPacketSize protocol.ByteCount = 999
 
 	mockCtrl := gomock.NewController(t)
 	tp := newTestPacketPacker(t, mockCtrl, protocol.PerspectiveServer)
+	var expectedFrames []ackhandler.Frame
+	if immediateAck {
+		tp.packer.EnableImmediateAck()
+		expectedFrames = []ackhandler.Frame{{Frame: &wire.ImmediateAckFrame{}}}
+	}
 	tp.sealingManager.EXPECT().Get1RTTSealer().Return(newMockShortHeaderSealer(mockCtrl), nil)
 	tp.ackFramer.EXPECT().GetAckFrame(protocol.Encryption1RTT, gomock.Any(), false)
 	tp.pnManager.EXPECT().PeekPacketNumber(protocol.PacketNumberSpaceAppData).Return(protocol.PacketNumber(0x42), protocol.PacketNumberLen2)
@@ -1075,7 +1085,7 @@ func TestPack1RTTProbePacket(t *testing.T) {
 	require.Empty(t, p.longHdrPackets)
 	require.NotNil(t, p.shortHdrPacket)
 	packet := p.shortHdrPacket
-	require.Empty(t, packet.Frames)
+	require.Equal(t, expectedFrames, packet.Frames)
 	require.Len(t, packet.StreamFrames, 1)
 	require.Equal(t, maxPacketSize, packet.Length)
 }

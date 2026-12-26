@@ -83,6 +83,42 @@ func (c *MockPackerAppendPacketCall) DoAndReturn(f func(*udp.PacketBuffer, proto
 	return c
 }
 
+// EnableImmediateAck mocks base method.
+func (m *MockPacker) EnableImmediateAck() {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "EnableImmediateAck")
+}
+
+// EnableImmediateAck indicates an expected call of EnableImmediateAck.
+func (mr *MockPackerMockRecorder) EnableImmediateAck() *MockPackerEnableImmediateAckCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EnableImmediateAck", reflect.TypeOf((*MockPacker)(nil).EnableImmediateAck))
+	return &MockPackerEnableImmediateAckCall{Call: call}
+}
+
+// MockPackerEnableImmediateAckCall wrap *gomock.Call
+type MockPackerEnableImmediateAckCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockPackerEnableImmediateAckCall) Return() *MockPackerEnableImmediateAckCall {
+	c.Call = c.Call.Return()
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockPackerEnableImmediateAckCall) Do(f func()) *MockPackerEnableImmediateAckCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockPackerEnableImmediateAckCall) DoAndReturn(f func()) *MockPackerEnableImmediateAckCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // PackAckOnlyPacket mocks base method.
 func (m *MockPacker) PackAckOnlyPacket(maxPacketSize protocol.ByteCount, now monotime.Time, v protocol.Version) (shortHeaderPacket, *udp.PacketBuffer, error) {
 	m.ctrl.T.Helper()
