@@ -686,6 +686,31 @@ func TestServerQlogClosedAfterHandlerReturns(t *testing.T) {
 	}
 }
 
+func TestServerQlogClosedAfterInvalidFrame(t *testing.T) {
+	clientConn, serverConn := newConnPair(t)
+	str, err := clientConn.OpenStream()
+	require.NoError(t, err)
+	// the server closes the connection when it receives the first DATA frame, and never reads the second one
+	_, err = str.Write(bytes.Repeat(getDataFrame([]byte("foobar")), 2))
+	require.NoError(t, err)
+	require.NoError(t, str.Close())
+
+	rec := &closeTrackingRecorder{closed: make(chan struct{})}
+	conn := newRawServerConn(serverConn, false, 0, rec, nil, context.Background(), http.NotFoundHandler(), http.DefaultMaxHeaderBytes)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	serverStr, err := serverConn.AcceptStream(ctx)
+	require.NoError(t, err)
+	_, err = serverStr.Peek(make([]byte, 1000)) // wait for the FIN
+	require.ErrorIs(t, err, io.EOF)
+	conn.HandleRequestStream(serverStr)
+	select {
+	case <-rec.closed:
+	case <-time.After(time.Second):
+		t.Fatal("timeout")
+	}
+}
+
 func TestServerHTTPStreamHijacking(t *testing.T) {
 	clientConn, serverConn := newConnPair(t)
 	str, err := clientConn.OpenStream()
