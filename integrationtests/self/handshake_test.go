@@ -252,6 +252,30 @@ func TestTLSGetConfigForClientError(t *testing.T) {
 	require.True(t, transportErr.ErrorCode.IsCryptoError())
 }
 
+func TestTLSWrapSessionError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clientPacketConn, serverPacketConn, closeFn := newSimnetLink(t, 10*time.Millisecond)
+		defer closeFn(t)
+
+		tlsConf := getTLSConfig()
+		tlsConf.WrapSession = func(tls.ConnectionState, *tls.SessionState) ([]byte, error) {
+			return nil, errors.New("nope")
+		}
+		ln, err := quic.Listen(serverPacketConn, tlsConf, getQuicConfig(nil))
+		require.NoError(t, err)
+		defer ln.Close()
+
+		conn, err := quic.Dial(context.Background(), clientPacketConn, ln.Addr(), getTLSClientConfig(), getQuicConfig(nil))
+		require.NoError(t, err)
+		<-conn.Context().Done()
+		transportErr, ok := errors.AsType[*quic.TransportError](context.Cause(conn.Context()))
+		require.True(t, ok)
+		require.True(t, transportErr.Remote)
+		require.True(t, transportErr.ErrorCode.IsCryptoError())
+		require.Empty(t, transportErr.ErrorMessage) // the error returned by WrapSession must not be sent to the client
+	})
+}
+
 // Since we're not operating on a net.Conn, we need to jump through some hoops to set the addresses on the tls.ClientHelloInfo.
 // Use a recursive setup to test that this works under all conditions.
 func TestTLSConfigGetConfigForClientAddresses(t *testing.T) {
