@@ -834,7 +834,7 @@ func (p *packetPacker) packPTOProbePacket1RTT(maxPacketSize protocol.ByteCount, 
 		pl.length += ping.Length(v)
 	}
 	if immediateAck {
-		// Without this frame, the peer might delay the ACK for the probe packet by up to its max_ack_delay.
+		// without this frame, the peer might delay the ACK for the probe packet by up to its max_ack_delay
 		pl.frames = slices.Insert(pl.frames, 0, ackhandler.Frame{Frame: immediateAckFrame}) // DATAGRAM frames have to be last
 		pl.length += immediateAckFrame.Length(v)
 	}

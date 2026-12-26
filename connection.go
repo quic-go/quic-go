@@ -2580,7 +2580,7 @@ func (c *Conn) checkVersionInformation(vi wire.VersionInformation) error {
 	return nil
 }
 
-// The ACK frequency extension is not enabled yet.
+// the ACK frequency extension is not enabled yet
 const enableAckFrequency = false
 
 func (c *Conn) applyTransportParameters() {
@@ -2880,7 +2880,7 @@ func (c *Conn) sendProbePacket(sendMode ackhandler.SendMode, now monotime.Time) 
 		encLevel = protocol.EncryptionHandshake
 	case ackhandler.SendPTOAppData:
 		encLevel = protocol.Encryption1RTT
-		// The peer sends the min_ack_delay transport parameter if it supports the ACK frequency extension.
+		// the peer sends the min_ack_delay transport parameter if it supports the ACK frequency extension
 		immediateAck = enableAckFrequency && c.peerParams.Load().MinAckDelay != nil
 	default:
 		return fmt.Errorf("connection BUG: unexpected send mode: %d", sendMode)
