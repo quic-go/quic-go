@@ -179,8 +179,8 @@ func (c *renoSender) GetCongestionWindow() protocol.ByteCount {
 }
 
 func (c *renoSender) AckElicitingThreshold() uint64 {
-	// slow start needs frequent ACKs to grow the congestion window, and Prague to respond to CE marks
-	if c.inSlowStart() || c.prague != nil {
+	// slow start needs frequent ACKs to grow the congestion window
+	if c.inSlowStart() {
 		return minPacketsPerAck - 1
 	}
 	// ACKs cost CPU time and bandwidth, so we want the peer to send fewer of them.

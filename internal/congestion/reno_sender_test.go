@@ -105,9 +105,6 @@ func TestRenoSenderAckElicitingThreshold(t *testing.T) {
 		sender.OnCongestionEvent(0) // exit slow start, and reduce the congestion window to 70%
 		require.Equal(t, expected, sender.AckElicitingThreshold())
 	}
-	prague := newRenoSender(utils.NewRTTStats(), maxDatagramSize, 1000*maxDatagramSize, true, nil)
-	prague.OnCongestionEvent(0)
-	require.Equal(t, uint64(1), prague.AckElicitingThreshold())
 }
 
 func TestRenoSenderPacing(t *testing.T) {
