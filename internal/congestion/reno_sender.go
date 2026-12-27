@@ -188,7 +188,9 @@ func (c *renoSender) AckElicitingThreshold() uint64 {
 	// so waiting too long for an ACK would reduce our throughput.
 	// We therefore request 16 ACKs per congestion window, but at least one for every 10 packets.
 	cwndInPackets := c.congestionWindow / c.maxDatagramSize
-	packetsPerAck := min(max(cwndInPackets/acksPerCongestionWindow, minPacketsPerAck), maxPacketsPerAck)
+	packetsPerAck := cwndInPackets / acksPerCongestionWindow
+	packetsPerAck = max(packetsPerAck, minPacketsPerAck)
+	packetsPerAck = min(packetsPerAck, maxPacketsPerAck)
 	// the peer sends an ACK once it has received more packets than the threshold
 	return uint64(packetsPerAck - 1)
 }
