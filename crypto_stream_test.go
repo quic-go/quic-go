@@ -285,6 +285,11 @@ func TestInitialCryptoStreamClientECHWithoutSNI(t *testing.T) {
 	require.NoError(t, err)
 	// turn the SNI into an unknown extension, the extension type is 9 bytes before the host name
 	binary.BigEndian.PutUint16(clientHello[sniPos-9:], 0xffff)
+	sniPos, _, echPos, err := findSNIAndECH(clientHello)
+	require.NoError(t, err)
+	require.Equal(t, -1, sniPos)
+	require.NotEqual(t, -1, echPos)
+
 	testInitialCryptoStreamClientRandomizedSizes(t, clientHello, "")
 }
 
