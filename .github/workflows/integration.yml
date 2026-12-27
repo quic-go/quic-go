@@ -64,9 +64,8 @@ jobs:
       # by default, Go uses the GODEBUG defaults of the Go version in go.mod
       - name: Use the GODEBUG defaults of the installed Go version
         run: |
-          version=$(go env GOVERSION | grep -o '^go1\.[0-9]*')
-          go mod edit -godebug=default=$version
-          go mod edit -godebug=default=$version integrationtests/fips/go.mod
+          go mod edit -godebug=default=$(go env GOVERSION)
+          go mod edit -godebug=default=$(go env GOVERSION) integrationtests/fips/go.mod
       - name: Run tools tests
         run: go test ${{ env.RACEFLAG }} -v -timeout 30s -shuffle=on ./integrationtests/tools/... 2>&1 | go-junit-report -set-exit-code -iocopy -out report_tools.xml
       - name: Run version negotiation tests
