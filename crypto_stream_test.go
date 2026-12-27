@@ -1,6 +1,7 @@
 package quic
 
 import (
+	"encoding/binary"
 	"fmt"
 	mrand "math/rand/v2"
 	"os"
@@ -192,6 +193,7 @@ func skipIfDisableScramblingEnvSet(t *testing.T) {
 
 func TestInitialCryptoStreamClientStatic(t *testing.T) {
 	skipIfDisableScramblingEnvSet(t)
+	t.Setenv("GODEBUG", "tlsechgrease=0") // Go 1.28 sends a GREASE ECH extension by default
 
 	str := newInitialCryptoStream(true)
 	clientHello, err := getClientHello("quic-go.net")
@@ -272,6 +274,23 @@ func TestInitialCryptoStreamClientRandomizedSizes(t *testing.T) {
 			testInitialCryptoStreamClientRandomizedSizes(t, clientHello, serverName)
 		})
 	}
+}
+
+func TestInitialCryptoStreamClientECHWithoutSNI(t *testing.T) {
+	skipIfDisableScramblingEnvSet(t)
+
+	clientHello, err := getClientHelloWithECH("quic-go.net")
+	require.NoError(t, err)
+	sniPos, _, _, err := findSNIAndECH(clientHello)
+	require.NoError(t, err)
+	// turn the SNI into an unknown extension, the extension type is 9 bytes before the host name
+	binary.BigEndian.PutUint16(clientHello[sniPos-9:], 0xffff)
+	sniPos, _, echPos, err := findSNIAndECH(clientHello)
+	require.NoError(t, err)
+	require.Equal(t, -1, sniPos)
+	require.NotEqual(t, -1, echPos)
+
+	testInitialCryptoStreamClientRandomizedSizes(t, clientHello, "")
 }
 
 func testInitialCryptoStreamClientRandomizedSizes(t *testing.T, clientHello []byte, expectedServerName string) {

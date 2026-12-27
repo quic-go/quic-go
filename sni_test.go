@@ -205,6 +205,8 @@ func shuffleClientHelloExtensions(t testing.TB, clientHello []byte) []byte {
 }
 
 func TestFindSNI(t *testing.T) {
+	t.Setenv("GODEBUG", "tlsechgrease=0") // Go 1.28 sends a GREASE ECH extension by default
+
 	t.Run("without SNI", func(t *testing.T) {
 		testFindSNI(t, "")
 	})
