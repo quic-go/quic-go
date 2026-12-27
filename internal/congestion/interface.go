@@ -22,6 +22,8 @@ type SendAlgorithm interface {
 	OnPacketSent(sentTime monotime.Time, packetNumber protocol.PacketNumber, bytes protocol.ByteCount, isRetransmittable bool)
 	CanSend(bytesInFlight protocol.ByteCount) bool
 	GetCongestionWindow() protocol.ByteCount
+	// AckElicitingThreshold is the number of ack-eliciting packets that the peer should receive without sending an ACK
+	AckElicitingThreshold() uint64
 	MaybeExitSlowStart()
 	OnPacketAcked(number protocol.PacketNumber, ackedBytes, priorInFlight protocol.ByteCount, eventTime monotime.Time)
 	OnCongestionEvent(number protocol.PacketNumber)
