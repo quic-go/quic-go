@@ -33,6 +33,9 @@ jobs:
           go-version: ${{ matrix.go }}
           check-latest: true
           cache: false
+      # by default, Go uses the GODEBUG defaults of the Go version in go.mod
+      - name: Use the GODEBUG defaults of the installed Go version
+        run: go mod edit -godebug=default=$(go env GOVERSION | grep -o '^go1\.[0-9]*')
       # Cross-compile the tests, so we don't need to install Go in the VM.
       - name: Build tests
         env:
