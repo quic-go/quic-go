@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/quic-go/quic-go/internal/protocol"
+	"github.com/quic-go/quic-go/internal/utils/ringbuffer"
 	"github.com/quic-go/quic-go/internal/wire"
 )
 
@@ -37,7 +38,8 @@ type frameSorterEntry struct {
 
 // frameSorter reassembles STREAM frame data that arrives out of order.
 //
-// queue holds the received frames, keyed by offset.
+// inOrder holds consecutive frames, starting at readPos. Frames are only added while queue is empty.
+// queue holds all other frames, keyed by offset.
 // gaps holds the byte ranges not received yet, the last one ending at protocol.MaxByteCount.
 // It is a two-level tree: the sorted gaps are split into non-empty chunks of at most maxGapChunkLen gaps.
 //
@@ -46,6 +48,7 @@ type frameSorterEntry struct {
 // A chunk is split in half when it grows too large,
 // and merged with a neighbor when they hold at most maxGapChunkLen/2 gaps together.
 type frameSorter struct {
+	inOrder ringbuffer.RingBuffer[frameSorterEntry]
 	queue   map[protocol.ByteCount]frameSorterEntry
 	readPos protocol.ByteCount
 	gaps    [][]byteInterval
@@ -80,6 +83,7 @@ func (s *frameSorter) push(data []byte, offset protocol.ByteCount, doneCb func()
 
 	start := offset
 	end := offset + protocol.ByteCount(len(data))
+	firstMissing := s.gaps[0][0].Start
 
 	// the frame can only cover the gaps from startGap to endGap
 	startPos := s.findGap(start)
@@ -187,7 +191,12 @@ func (s *frameSorter) push(data []byte, offset protocol.ByteCount, doneCb func()
 		return errors.New("too many gaps in received data")
 	}
 
-	s.queue[start] = frameSorterEntry{Data: data, DoneCb: doneCb}
+	entry := frameSorterEntry{Data: data, DoneCb: doneCb}
+	if start == firstMissing && len(s.queue) == 0 {
+		s.inOrder.PushBack(entry)
+	} else {
+		s.queue[start] = entry
+	}
 	return nil
 }
 
@@ -308,11 +317,17 @@ func (s *frameSorter) deleteConsecutive(pos protocol.ByteCount) {
 }
 
 func (s *frameSorter) Pop() (protocol.ByteCount, []byte, func()) {
-	entry, ok := s.queue[s.readPos]
-	if !ok {
-		return s.readPos, nil, nil
+	var entry frameSorterEntry
+	if !s.inOrder.Empty() {
+		entry = s.inOrder.PopFront()
+	} else {
+		var ok bool
+		entry, ok = s.queue[s.readPos]
+		if !ok {
+			return s.readPos, nil, nil
+		}
+		delete(s.queue, s.readPos)
 	}
-	delete(s.queue, s.readPos)
 	offset := s.readPos
 	s.readPos += protocol.ByteCount(len(entry.Data))
 	if s.gaps[0][0].End <= s.readPos {
@@ -333,41 +348,29 @@ func (s *frameSorter) ReceivedUpTo(offset protocol.ByteCount) bool {
 
 // HasMoreData says if there is any more data queued at *any* offset.
 func (s *frameSorter) HasMoreData() bool {
-	return len(s.queue) > 0
+	return !s.inOrder.Empty() || len(s.queue) > 0
 }
 
 var errTooLittleData = errors.New("too little data")
 
-// Peek copies len(p) consecutive bytes starting at offset into p, without removing them.
-// It is only possible to peek from an offset where a frame starts.
+// Peek copies the next len(p) bytes into p, without removing them.
 //
 // If there isn't enough consecutive data available, errTooLittleData is returned.
-func (s *frameSorter) Peek(offset protocol.ByteCount, p []byte) error {
-	if len(p) == 0 {
-		return nil
+func (s *frameSorter) Peek(p []byte) error {
+	if s.readPos+protocol.ByteCount(len(p)) > s.gaps[0][0].Start {
+		return errTooLittleData
 	}
-
-	// first, check if we have enough consecutive data available
-	pos := offset
-	remaining := len(p)
-	for remaining > 0 {
-		entry, ok := s.queue[pos]
-		if !ok {
-			return errTooLittleData
+	pos := s.readPos
+	for entry := range s.inOrder.All() {
+		if len(p) == 0 {
+			return nil
 		}
-		entryLen := len(entry.Data)
-		if remaining <= entryLen {
-			break // enough data available
-		}
-		remaining -= entryLen
-		pos += protocol.ByteCount(entryLen)
+		p = p[copy(p, entry.Data):]
+		pos += protocol.ByteCount(len(entry.Data))
 	}
-
-	pos = offset
-	var copied int
-	for copied < len(p) {
+	for len(p) > 0 {
 		entry := s.queue[pos] // the entry is guaranteed to exist from the check above
-		copied += copy(p[copied:], entry.Data)
+		p = p[copy(p, entry.Data):]
 		pos += protocol.ByteCount(len(entry.Data))
 	}
 	return nil

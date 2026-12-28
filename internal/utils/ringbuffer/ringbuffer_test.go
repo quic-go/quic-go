@@ -1,6 +1,7 @@
 package ringbuffer
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -23,6 +24,7 @@ func TestPushPeekPop(t *testing.T) {
 	require.Equal(t, 3, r.Len())
 	r.PushBack(6)
 	require.Equal(t, 4, r.Len())
+	require.Equal(t, []int{3, 4, 5, 6}, slices.Collect(r.All()))
 	r.PushBack(7) // grow with the buffer wrapped around
 	require.Equal(t, 5, r.Len())
 	require.Equal(t, 3, r.PopFront())

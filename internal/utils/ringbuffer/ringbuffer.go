@@ -1,5 +1,7 @@
 package ringbuffer
 
+import "iter"
+
 // RingBuffer is a growable FIFO queue that reuses its backing storage.
 // The slice length stores the queue length, so wrapped positions are accessed by reslicing to capacity.
 type RingBuffer[T any] struct {
@@ -68,6 +70,18 @@ func (r *RingBuffer[T]) PeekFront() T {
 		panic("github.com/quic-go/quic-go/internal/utils/ringbuffer: peek from an empty queue")
 	}
 	return r.ring[:cap(r.ring)][r.headPos]
+}
+
+// All iterates over the elements, from front to back
+func (r *RingBuffer[T]) All() iter.Seq[T] {
+	return func(yield func(T) bool) {
+		ring := r.ring[:cap(r.ring)]
+		for i := range len(r.ring) {
+			if !yield(ring[(r.headPos+i)%len(ring)]) {
+				return
+			}
+		}
+	}
 }
 
 // DeleteFunc removes all elements for which del returns true, keeping the order of the others.
