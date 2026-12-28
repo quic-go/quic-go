@@ -660,24 +660,16 @@ func TestPack1RTTPacketWithACK(t *testing.T) {
 func TestPack1RTTAckFrequencyFrame(t *testing.T) {
 	mockCtrl := gomock.NewController(t, gomock.WithOverridableExpectations())
 	tp := newTestPacketPacker(t, mockCtrl, protocol.PerspectiveServer)
-	tp.pnManager.EXPECT().PeekPacketNumber(protocol.PacketNumberSpaceAppData).Return(protocol.PacketNumber(42), protocol.PacketNumberLen2).AnyTimes()
-	tp.sealingManager.EXPECT().Get1RTTSealer().Return(newMockShortHeaderSealer(mockCtrl), nil).AnyTimes()
-	tp.ackFramer.EXPECT().GetAckFrame(protocol.Encryption1RTT, gomock.Any(), gomock.Any()).AnyTimes()
+	tp.pnManager.EXPECT().PeekPacketNumber(protocol.PacketNumberSpaceAppData).Return(protocol.PacketNumber(42), protocol.PacketNumberLen2)
+	tp.sealingManager.EXPECT().Get1RTTSealer().Return(newMockShortHeaderSealer(mockCtrl), nil)
+	tp.ackFramer.EXPECT().GetAckFrame(protocol.Encryption1RTT, gomock.Any(), gomock.Any())
 	af := ackhandler.Frame{Frame: &wire.AckFrequencyFrame{AckElicitingThreshold: 5}}
 	tp.pnManager.EXPECT().GetAckFrequencyFrame(gomock.Any(), protocol.Version1).Return(af, true)
-
-	// no packet is sent just for the ACK_FREQUENCY frame
-	tp.framer.EXPECT().HasData()
-	_, err := tp.packer.AppendPacket(udp.GetPacketBuffer(), protocol.MaxByteCount, monotime.Now(), protocol.Version1)
-	require.ErrorIs(t, err, errNothingToPack)
-
-	require.NoError(t, tp.cryptoStreamManager.Write(protocol.Encryption1RTT, []byte("ticket")))
 	tp.framer.EXPECT().HasData()
 	tp.pnManager.EXPECT().PopPacketNumber(protocol.PacketNumberSpaceAppData).Return(protocol.PacketNumber(42))
 	p, err := tp.packer.AppendPacket(udp.GetPacketBuffer(), protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.NoError(t, err)
-	require.Len(t, p.Frames, 2)
-	require.Contains(t, p.Frames, af)
+	require.Equal(t, []ackhandler.Frame{af}, p.Frames)
 }
 
 func TestPack1RTTCryptoFrames(t *testing.T) {

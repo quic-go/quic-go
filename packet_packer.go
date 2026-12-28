@@ -652,12 +652,9 @@ func (p *packetPacker) composeNextPacket(
 			pl.ack = ack
 			pl.length += ack.Length(v)
 		}
-		// don't send a packet just for the ACK_FREQUENCY frame
-		if hasData || hasCryptoData || (p.datagramQueue != nil && p.datagramQueue.Peek() != nil) {
-			if f, ok := p.pnManager.GetAckFrequencyFrame(maxPayloadSize-pl.length, v); ok {
-				pl.frames = append(pl.frames, f)
-				pl.length += f.Frame.Length(v)
-			}
+		if f, ok := p.pnManager.GetAckFrequencyFrame(maxPayloadSize-pl.length, v); ok {
+			pl.frames = append(pl.frames, f)
+			pl.length += f.Frame.Length(v)
 		}
 	}
 
