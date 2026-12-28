@@ -106,6 +106,18 @@ func TestReceiveStreamReadData(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 6, n)
 	require.Equal(t, []byte{'f', 'o', 'o', 'b', 'a', 'z'}, b)
+
+	// combine many frames
+	data := make([]byte, 100)
+	for i := range data {
+		data[i] = byte(i)
+		require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Offset: 20 + protocol.ByteCount(i), Data: data[i : i+1]}, now))
+	}
+	b = make([]byte, 100)
+	n, err = (&readerWithTimeout{Reader: str, Timeout: time.Second}).Read(b)
+	require.NoError(t, err)
+	require.Equal(t, 100, n)
+	require.Equal(t, data, b)
 }
 
 func TestReceiveStreamPeekData(t *testing.T) {
