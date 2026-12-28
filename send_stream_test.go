@@ -671,6 +671,36 @@ func TestSendStreamLargeWriteBlocking(t *testing.T) {
 	})
 }
 
+func TestSendStreamFillBufferedFrame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const streamID protocol.StreamID = 42
+		mockSender := NewMockStreamSender(gomock.NewController(t))
+		mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC)
+
+		data := make([]byte, 2000)
+		rand.Read(data)
+		mockSender.EXPECT().onHasStreamData(streamID, str).Times(2)
+		_, err := str.Write(data[:3])
+		require.NoError(t, err)
+		errChan := make(chan error, 1)
+		go func() {
+			_, err := str.Write(data[3:])
+			errChan <- err
+		}()
+		synctest.Wait()
+
+		// the first frame contains data from both Write calls
+		f1, _, state := str.popStreamFrame(protocol.MaxPacketBufferSize, protocol.Version1)
+		require.Equal(t, sendStateReady, state)
+		require.Equal(t, protocol.ByteCount(protocol.MaxPacketBufferSize), f1.Frame.Length(protocol.Version1))
+		require.NoError(t, <-errChan)
+		f2, _, state := str.popStreamFrame(protocol.MaxPacketBufferSize, protocol.Version1)
+		require.Equal(t, sendStateIdle, state)
+		require.Equal(t, data, slices.Concat(f1.Frame.Data, f2.Frame.Data))
+	})
+}
+
 func TestSendStreamCopyData(t *testing.T) {
 	const streamID protocol.StreamID = 42
 	mockCtrl := gomock.NewController(t)
