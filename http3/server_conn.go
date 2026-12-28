@@ -202,14 +202,13 @@ func (c *RawServerConn) handleRequestStream(str *stateTrackingStream) {
 		return
 	}
 
-	// Abort the stream if the response is incomplete: flushing failed, or the handler returned
-	// after a write failed partway through a DATA frame, which would leave the frame truncated.
-	if err := r.Finish(); err != nil || hstr.hasUnfinishedFrame() {
+	// Abort the stream if the response is incomplete: flushing the response or its trailers failed, or the handler
+	// returned after a write failed partway through a DATA frame, which would leave the frame truncated.
+	if r.Finish() != nil || hstr.hasUnfinishedFrame() || r.flushTrailers() != nil {
 		str.CancelRead(quic.StreamErrorCode(ErrCodeRequestCanceled))
 		str.CancelWrite(quic.StreamErrorCode(ErrCodeRequestCanceled))
 		return
 	}
-	r.flushTrailers()
 
 	// If the EOF was read by the handler, CancelRead() is a no-op.
 	str.CancelRead(quic.StreamErrorCode(ErrCodeNoError))

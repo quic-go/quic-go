@@ -304,16 +304,12 @@ func (w *responseWriter) Finish() error {
 	return w.FlushError()
 }
 
-func (w *responseWriter) flushTrailers() {
+func (w *responseWriter) flushTrailers() error {
 	// A 2xx response to CONNECT starts a tunnel that only carries DATA frames (section 4.4 of RFC 9114).
 	if w.trailerWritten || (w.isConnect && w.status >= 200 && w.status < 300) {
-		return
+		return nil
 	}
-	if err := w.writeTrailers(); err != nil {
-		if w.logger != nil {
-			w.logger.Debug("could not write trailers", "error", err)
-		}
-	}
+	return w.writeTrailers()
 }
 
 func (w *responseWriter) Flush() {

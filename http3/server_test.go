@@ -542,6 +542,30 @@ func TestServerHandlerReturnsMidFrame(t *testing.T) {
 	require.ErrorIs(t, err, &quic.StreamError{StreamID: str.StreamID(), ErrorCode: quic.StreamErrorCode(ErrCodeRequestCanceled), Remote: true})
 }
 
+func TestServerTrailerWriteError(t *testing.T) {
+	clientConn, serverConn := newConnPair(t)
+	str, err := clientConn.OpenStream()
+	require.NoError(t, err)
+	_, err = str.Write(encodeRequest(t, httptest.NewRequest(http.MethodGet, "https://www.example.com", nil)))
+	require.NoError(t, err)
+
+	s := &Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rc := http.NewResponseController(w)
+			// send the header now, so that only writing the trailers fails
+			rc.Flush()
+			w.Header().Set(http.TrailerPrefix+"Foo", "bar")
+			rc.SetWriteDeadline(time.Now())
+		}),
+	}
+	go s.ServeQUICConn(serverConn)
+	defer s.Close()
+
+	str.SetReadDeadline(time.Now().Add(time.Second))
+	_, err = io.ReadAll(str)
+	require.ErrorIs(t, err, &quic.StreamError{StreamID: str.StreamID(), ErrorCode: quic.StreamErrorCode(ErrCodeRequestCanceled), Remote: true})
+}
+
 func TestServerRequestHeaderTooLarge(t *testing.T) {
 	t.Run("default value", func(t *testing.T) {
 		var eventRecorder events.Recorder
