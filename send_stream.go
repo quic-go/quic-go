@@ -440,7 +440,12 @@ func (s *SendStream) popNewStreamFrameForPacket(maxBytes protocol.ByteCount, v p
 		maxDataLen = min(maxDataLen, reliableOffset-s.writeOffset)
 	}
 	if s.nextFrame != nil {
-		maxDataLen = min(maxDataLen, s.nextFrame.MaxDataLen(maxBytes, v), s.nextFrame.DataLen())
+		dataLen := s.nextFrame.DataLen()
+		if !s.nextFrameReserved && s.writeLimiter == nil {
+			// fill up the frame with data from the current Write call
+			dataLen += protocol.ByteCount(len(s.dataForWriting))
+		}
+		maxDataLen = min(maxDataLen, s.nextFrame.MaxDataLen(maxBytes, v), dataLen)
 	} else {
 		f := wire.StreamFrame{
 			StreamID:       s.streamID,
@@ -523,6 +528,8 @@ func (s *SendStream) popNewStreamFrame(maxDataLen protocol.ByteCount) (_ *wire.S
 			s.nextFrame = s.newPooledStreamFrame(s.writeOffset+maxDataLen, nextFrame.Data[maxDataLen:])
 			nextFrame.Data = nextFrame.Data[:maxDataLen]
 			s.nextFrameReserved = nextFrameReserved
+		} else if nextFrame.DataLen() < maxDataLen {
+			s.getDataForWriting(nextFrame, maxDataLen-nextFrame.DataLen())
 		} else {
 			s.signalWrite()
 		}
@@ -582,16 +589,15 @@ func (s *SendStream) popRetransmissionFrame(maxBytes protocol.ByteCount, v proto
 	return ackhandler.StreamFrame{Frame: f, Handler: (*sendStreamAckHandler)(s)}, hasMore
 }
 
+// getDataForWriting appends up to maxBytes of data from the current Write call to f.
 func (s *SendStream) getDataForWriting(f *wire.StreamFrame, maxBytes protocol.ByteCount) {
 	if protocol.ByteCount(len(s.dataForWriting)) <= maxBytes {
-		f.Data = f.Data[:len(s.dataForWriting)]
-		copy(f.Data, s.dataForWriting)
+		f.Data = append(f.Data, s.dataForWriting...)
 		s.dataForWriting = nil
 		s.signalWrite()
 		return
 	}
-	f.Data = f.Data[:maxBytes]
-	copy(f.Data, s.dataForWriting)
+	f.Data = append(f.Data, s.dataForWriting[:maxBytes]...)
 	s.dataForWriting = s.dataForWriting[maxBytes:]
 	if s.canBufferStreamFrame() {
 		s.signalWrite()
