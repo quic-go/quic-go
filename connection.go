@@ -2048,8 +2048,7 @@ func (c *Conn) handleFrame(
 // queuePacket queues a packet received by the pathReceiver source,
 // i.e. on the Transport that source is registered with.
 func (c *Conn) queuePacket(p receivedPacket, source *pathReceiver) {
-	// Discard packets once the amount of queued packets is larger than
-	// the channel size, protocol.MaxConnUnprocessedPackets
+	// Discard packets once maxConnUnprocessedPackets packets are queued.
 	if !c.receivedPackets.Push(p, source) {
 		if c.qlogger != nil {
 			var datagramPayloadChecksum qlog.DatagramPayloadChecksum

@@ -45,7 +45,7 @@ const (
 
 	// max0RTTQueueLen is the maximum number of 0-RTT packets that we buffer for each connection.
 	// When a new connection is created, all buffered packets are passed to the connection immediately.
-	// To avoid blocking, this value has to be smaller than MaxConnUnprocessedPackets.
+	// To avoid blocking, this value has to be smaller than maxConnUnprocessedPackets.
 	// To avoid packets being dropped as undecryptable by the connection, this value has to be smaller than MaxUndecryptablePackets.
 	max0RTTQueueLen = 31
 )

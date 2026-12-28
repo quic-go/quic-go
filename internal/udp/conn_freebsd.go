@@ -45,6 +45,6 @@ func isGSOEnabled(syscall.RawConn) bool { return false }
 
 func isECNEnabled() bool { return !isECNDisabledUsingEnv() }
 
-const desiredBufferSize = 7 << 20 // 7 MiB
+const DesiredBufferSize = 7 << 20 // 7 MiB
 
 func appendUDPSegmentSizeMsg([]byte, uint16) []byte { return nil }

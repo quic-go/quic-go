@@ -1239,7 +1239,7 @@ func TestServer0RTTReordering(t *testing.T) {
 
 func TestServer0RTTPacketQueueCapacities(t *testing.T) {
 	// Ensure that the session can queue more packets than the 0-RTT queue
-	require.Greater(t, protocol.MaxConnUnprocessedPackets, max0RTTQueueLen)
+	require.Greater(t, maxConnUnprocessedPackets, max0RTTQueueLen)
 	require.Greater(t, protocol.MaxUndecryptablePackets, max0RTTQueueLen)
 }
 

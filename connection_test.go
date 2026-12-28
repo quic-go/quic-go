@@ -1022,7 +1022,7 @@ func TestConnectionMaxUnprocessedPackets(t *testing.T) {
 		var eventRecorder events.Recorder
 		tc := newServerTestConnection(t, mockCtrl, nil, false, connectionOptTracer(&eventRecorder))
 
-		for range protocol.MaxConnUnprocessedPackets {
+		for range maxConnUnprocessedPackets {
 			// nothing here should block
 			tc.conn.handlePacket(receivedPacket{data: []byte("foobar")})
 		}
