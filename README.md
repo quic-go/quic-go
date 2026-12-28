@@ -36,6 +36,8 @@ Related projects:
 
 Detailed documentation can be found on [quic-go.net](https://quic-go.net/docs/).
 
+The [performance dashboard](https://perf.quic-go.net) tracks the throughput and handshake rate of the master branch, compared to [MsQuic](https://github.com/microsoft/msquic).
+
 ## FIPS 140-3
 
 Starting with v0.60, quic-go supports use in FIPS 140-3 environments, using Go standard library cryptography for the QUIC code paths relevant in FIPS mode; see [FIPS140.md](FIPS140.md) for details.
