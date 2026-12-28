@@ -17,7 +17,7 @@ const (
 	minCongestionWindowPackets = 2
 	initialCongestionWindow    = 32
 	acksPerCongestionWindow    = 16
-	minPacketsPerAck           = 2 // the default
+	minPacketsPerAck           = 2 // default recommended by RFC 9000, Section 13.2.2
 	maxPacketsPerAck           = 10
 )
 
