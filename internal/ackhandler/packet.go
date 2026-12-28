@@ -39,7 +39,6 @@ var packetPool = sync.Pool{New: func() any { return &packet{} }}
 
 func getPacket() *packet {
 	p := packetPool.Get().(*packet)
-	p.StreamFrames = nil
 	p.Frames = nil
 	p.LargestAcked = 0
 	p.Length = 0
@@ -55,6 +54,7 @@ func getPacket() *packet {
 // This simplifies the code, and gives the vast majority of the performance benefit we can gain from using the pool.
 func putPacket(p *packet) {
 	p.Frames = nil
-	p.StreamFrames = nil
+	clear(p.StreamFrames)
+	p.StreamFrames = p.StreamFrames[:0]
 	packetPool.Put(p)
 }

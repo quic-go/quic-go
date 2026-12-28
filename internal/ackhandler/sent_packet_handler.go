@@ -337,7 +337,7 @@ func (h *sentPacketHandler) SentPacket(
 	p.Length = size
 	p.Frames = frames
 	p.LargestAcked = largestAcked
-	p.StreamFrames = streamFrames
+	p.StreamFrames = append(p.StreamFrames, streamFrames...)
 	p.IsPathMTUProbePacket = isPathMTUProbePacket
 	p.IsPathProbePacket = isPathProbePacket
 	isAckEliciting := p.IsAckEliciting()
