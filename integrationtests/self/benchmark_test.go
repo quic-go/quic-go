@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"runtime"
 	"testing"
 	"time"
 
@@ -148,4 +149,42 @@ func benchmarkTransfer(b *testing.B, data []byte) {
 		serverConn.CloseWithError(0, "")
 		c.CloseWithError(0, "")
 	}
+}
+
+// BenchmarkIdleConnection measures the heap memory used by an idle connection (average of client and server).
+func BenchmarkIdleConnection(b *testing.B) {
+	ln, err := quic.Listen(newUDPConnLocalhost(b), tlsConfig, nil)
+	require.NoError(b, err)
+	defer ln.Close()
+	tr := &quic.Transport{Conn: newUDPConnLocalhost(b)}
+	defer tr.Close()
+
+	var conns []*quic.Conn
+	before := liveHeap()
+	for b.Loop() {
+		client, err := tr.Dial(context.Background(), ln.Addr(), tlsClientConfig, nil)
+		require.NoError(b, err)
+		server, err := ln.Accept(context.Background())
+		require.NoError(b, err)
+		conns = append(conns, client, server)
+
+		// once the client receives the stream, it has also received the HANDSHAKE_DONE frame
+		str, err := server.OpenUniStream()
+		require.NoError(b, err)
+		require.NoError(b, str.Close())
+		_, err = client.AcceptUniStream(context.Background())
+		require.NoError(b, err)
+	}
+	b.ReportMetric(float64(liveHeap()-before)/float64(len(conns)), "live-B/conn")
+	b.ReportMetric(0, "ns/op")
+	runtime.KeepAlive(conns)
+}
+
+func liveHeap() uint64 {
+	// objects in a sync.Pool are only freed by the second GC
+	runtime.GC()
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.HeapAlloc
 }
