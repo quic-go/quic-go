@@ -726,7 +726,6 @@ func (p *packetPacker) composeNextPacket(
 	if hasData {
 		var lengthAdded protocol.ByteCount
 		startLen := len(pl.frames)
-		clear(p.streamFrames) // release the frames of the last packet
 		pl.frames, pl.streamFrames, lengthAdded = p.framer.AppendStreamFrames(pl.frames, p.streamFrames[:0], maxPayloadSize-pl.length, v)
 		p.streamFrames = pl.streamFrames
 		pl.length += lengthAdded

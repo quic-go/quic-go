@@ -195,6 +195,7 @@ func TestSentPacketHandlerDoesNotRetainStreamFrames(t *testing.T) {
 		pns = append(pns, pn)
 		streamFrames[0] = StreamFrame{Frame: &wire.StreamFrame{StreamID: id}, Handler: handler}
 		sph.SentPacket(now, pn, protocol.InvalidPacketNumber, streamFrames, nil, protocol.Encryption1RTT, protocol.ECNNon, 1200, false, false)
+		require.Zero(t, streamFrames[0])
 	}
 	_, err := sph.ReceivedAck(&wire.AckFrame{AckRanges: ackRanges(pns...)}, protocol.Encryption1RTT, now)
 	require.NoError(t, err)
