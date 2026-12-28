@@ -26,7 +26,7 @@ func TestCryptoStreamDataAssembly(t *testing.T) {
 
 	var data []byte
 	for {
-		b := str.GetCryptoData()
+		b, _ := str.GetCryptoData()
 		if b == nil {
 			break
 		}
@@ -39,7 +39,8 @@ func TestCryptoStreamBufferLimit(t *testing.T) {
 	str := newCryptoStream()
 	// data that was already read doesn't count towards the limit
 	require.NoError(t, str.HandleCryptoFrame(&wire.CryptoFrame{Data: []byte("foobar")}))
-	require.Equal(t, []byte("foobar"), str.GetCryptoData())
+	data, _ := str.GetCryptoData()
+	require.Equal(t, []byte("foobar"), data)
 	require.NoError(t, str.HandleCryptoFrame(&wire.CryptoFrame{
 		Offset: 6 + protocol.MaxCryptoStreamBufferSize - 5,
 		Data:   []byte("foo"),
@@ -57,7 +58,8 @@ func TestCryptoStreamFinishWithQueuedData(t *testing.T) {
 	t.Run("with data at current offset", func(t *testing.T) {
 		str := newCryptoStream()
 		require.NoError(t, str.HandleCryptoFrame(&wire.CryptoFrame{Data: []byte("foo")}))
-		require.Equal(t, []byte("foo"), str.GetCryptoData())
+		data, _ := str.GetCryptoData()
+		require.Equal(t, []byte("foo"), data)
 		require.NoError(t, str.HandleCryptoFrame(&wire.CryptoFrame{Data: []byte("bar"), Offset: 3}))
 		require.ErrorIs(t, str.Finish(), &qerr.TransportError{ErrorCode: qerr.ProtocolViolation})
 	})
@@ -71,8 +73,11 @@ func TestCryptoStreamFinishWithQueuedData(t *testing.T) {
 
 func TestCryptoStreamReceiveDataAfterFinish(t *testing.T) {
 	str := newCryptoStream()
-	require.NoError(t, str.HandleCryptoFrame(&wire.CryptoFrame{Data: []byte("foobar")}))
-	require.Equal(t, []byte("foobar"), str.GetCryptoData())
+	f := &wire.CryptoFrame{Data: []byte("foobar")}
+	require.NoError(t, str.HandleCryptoFrame(f))
+	data, done := str.GetCryptoData()
+	require.Equal(t, []byte("foobar"), data)
+	require.Same(t, f, done)
 	require.NoError(t, str.Finish())
 	// receiving a retransmission is ok
 	require.NoError(t, str.HandleCryptoFrame(&wire.CryptoFrame{Data: []byte("bar"), Offset: 3}))

@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"bytes"
 	"io"
 	"testing"
 
@@ -30,6 +31,19 @@ func TestParseCryptoFrameErrorsOnEOFs(t *testing.T) {
 	for i := range data {
 		_, _, err := parseCryptoFrame(data[:i], protocol.Version1)
 		require.ErrorIs(t, err, io.EOF)
+	}
+}
+
+func TestParseCryptoFrameUsesBufferForLongFrames(t *testing.T) {
+	for _, dataLen := range []int{MinStreamFrameBufferSize - 1, MinStreamFrameBufferSize} {
+		f := &CryptoFrame{Offset: 1337, Data: bytes.Repeat([]byte{'f'}, dataLen)}
+		b, err := f.Append(nil, protocol.Version1)
+		require.NoError(t, err)
+		frame, _, err := parseCryptoFrame(b[1:], protocol.Version1)
+		require.NoError(t, err)
+		require.Equal(t, f.Offset, frame.Offset)
+		require.Equal(t, f.Data, frame.Data)
+		require.Equal(t, dataLen >= MinStreamFrameBufferSize, frame.fromPool)
 	}
 }
 

@@ -2088,12 +2088,15 @@ func (c *Conn) handleCryptoFrame(frame *wire.CryptoFrame, encLevel protocol.Encr
 		return err
 	}
 	for {
-		data := c.cryptoStreamManager.GetCryptoData(encLevel)
+		data, done := c.cryptoStreamManager.GetCryptoData(encLevel)
 		if data == nil {
 			break
 		}
 		if err := c.cryptoStreamHandler.HandleMessage(data, encLevel); err != nil {
 			return err
+		}
+		if done != nil {
+			done.PutBack()
 		}
 	}
 	return c.handleHandshakeEvents(rcvTime)

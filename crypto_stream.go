@@ -52,16 +52,18 @@ func (s *baseCryptoStream) HandleCryptoFrame(f *wire.CryptoFrame) error {
 		}
 		// ignore data with a smaller offset than the highest received
 		// could e.g. be a retransmission
+		f.PutBack()
 		return nil
 	}
 	s.highestOffset = max(s.highestOffset, highestOffset)
-	return s.queue.Push(f.Data, f.Offset, nil)
+	return s.queue.Push(f.Data, f.Offset, f)
 }
 
-// GetCryptoData retrieves data that was received in CRYPTO frames
-func (s *baseCryptoStream) GetCryptoData() []byte {
-	_, data, _ := s.queue.Pop()
-	return data
+// GetCryptoData retrieves data that was received in CRYPTO frames.
+// If the frameReleaser is not nil, it must be put back once the data was processed.
+func (s *baseCryptoStream) GetCryptoData() ([]byte, frameReleaser) {
+	_, data, done := s.queue.Pop()
+	return data, done
 }
 
 func (s *baseCryptoStream) Finish() error {

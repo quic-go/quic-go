@@ -36,7 +36,7 @@ func (m *cryptoStreamManager) HandleCryptoFrame(frame *wire.CryptoFrame, encLeve
 	}
 }
 
-func (m *cryptoStreamManager) GetCryptoData(encLevel protocol.EncryptionLevel) []byte {
+func (m *cryptoStreamManager) GetCryptoData(encLevel protocol.EncryptionLevel) ([]byte, frameReleaser) {
 	//nolint:exhaustive // CRYPTO frames cannot be sent in 0-RTT packets.
 	switch encLevel {
 	case protocol.EncryptionInitial:

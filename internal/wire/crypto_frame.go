@@ -12,17 +12,17 @@ import (
 type CryptoFrame struct {
 	Offset protocol.ByteCount
 	Data   []byte
+
+	fromPool bool
 }
 
 func parseCryptoFrame(b []byte, _ protocol.Version) (*CryptoFrame, int, error) {
 	startLen := len(b)
-	frame := &CryptoFrame{}
 	offset, l, err := quicvarint.Parse(b)
 	if err != nil {
 		return nil, 0, replaceUnexpectedEOF(err)
 	}
 	b = b[l:]
-	frame.Offset = protocol.ByteCount(offset)
 	dataLen, l, err := quicvarint.Parse(b)
 	if err != nil {
 		return nil, 0, replaceUnexpectedEOF(err)
@@ -31,11 +31,30 @@ func parseCryptoFrame(b []byte, _ protocol.Version) (*CryptoFrame, int, error) {
 	if dataLen > uint64(len(b)) {
 		return nil, 0, io.EOF
 	}
-	if dataLen != 0 {
-		frame.Data = make([]byte, dataLen)
-		copy(frame.Data, b)
+	var frame *CryptoFrame
+	if dataLen < MinStreamFrameBufferSize {
+		frame = &CryptoFrame{}
+		if dataLen > 0 {
+			frame.Data = make([]byte, dataLen)
+		}
+	} else {
+		frame = cryptoFramePool.Get().(*CryptoFrame)
+		// the frame can't be larger than the buffer, which has the maximum packet size
+		if dataLen > uint64(cap(frame.Data)) {
+			return nil, 0, io.EOF
+		}
+		frame.Data = frame.Data[:dataLen]
 	}
+	frame.Offset = protocol.ByteCount(offset)
+	copy(frame.Data, b)
 	return frame, startLen - len(b) + int(dataLen), nil
+}
+
+// PutBack returns the frame to the pool, if it was obtained from there.
+func (f *CryptoFrame) PutBack() {
+	if f.fromPool {
+		cryptoFramePool.Put(f)
+	}
 }
 
 func (f *CryptoFrame) Append(b []byte, _ protocol.Version) ([]byte, error) {
