@@ -109,6 +109,7 @@ func (p *longHeaderPacket) IsAckEliciting() bool { return ackhandler.HasAckElici
 type packetNumberManager interface {
 	PeekPacketNumber(protocol.PacketNumberSpace) (protocol.PacketNumber, protocol.PacketNumberLen)
 	PopPacketNumber(protocol.PacketNumberSpace) protocol.PacketNumber
+	GetAckFrequencyFrame(maxLen protocol.ByteCount, v protocol.Version) (ackhandler.Frame, bool)
 }
 
 type sealingManager interface {
@@ -651,6 +652,11 @@ func (p *packetPacker) composeNextPacket(
 			pl.ack = ack
 			pl.length += ack.Length(v)
 		}
+	}
+	// never sent in 0-RTT packets, since the client only enables it once the handshake completes
+	if f, ok := p.pnManager.GetAckFrequencyFrame(maxPayloadSize-pl.length, v); ok {
+		pl.frames = append(pl.frames, f)
+		pl.length += f.Frame.Length(v)
 	}
 
 	if hasData {
