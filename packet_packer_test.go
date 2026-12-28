@@ -168,7 +168,7 @@ func TestPackLongHeaders(t *testing.T) {
 }
 
 func testPackLongHeaders(t *testing.T, includeACK bool) {
-	const maxPacketSize protocol.ByteCount = 1234
+	const maxPacketSize protocol.ByteCount = 1334
 	mockCtrl := gomock.NewController(t)
 	tp := newTestPacketPacker(t, mockCtrl, protocol.PerspectiveClient)
 	token := make([]byte, 20)
@@ -187,7 +187,7 @@ func testPackLongHeaders(t *testing.T, includeACK bool) {
 	tp.ackFramer.EXPECT().GetAckFrame(protocol.EncryptionInitial, now, false)
 	var numRanges int
 	if includeACK {
-		ack := generateLargeACKFrame(t, maxPacketSize-1000)
+		ack := generateLargeACKFrame(t, maxPacketSize-1100)
 		numRanges = len(ack.AckRanges)
 		tp.ackFramer.EXPECT().GetAckFrame(protocol.EncryptionHandshake, now, false).Return(ack)
 	} else {
@@ -198,7 +198,7 @@ func testPackLongHeaders(t *testing.T, includeACK bool) {
 	clientHello, err := getClientHello("quic-go.net")
 	require.NoError(t, err)
 	require.NoError(t, tp.cryptoStreamManager.Write(protocol.EncryptionInitial, clientHello))
-	require.NoError(t, tp.cryptoStreamManager.Write(protocol.EncryptionInitial, make([]byte, 900-len(clientHello)))) // add some more data
+	require.NoError(t, tp.cryptoStreamManager.Write(protocol.EncryptionInitial, make([]byte, 1000-len(clientHello)))) // add some more data
 	require.NoError(t, tp.cryptoStreamManager.Write(protocol.EncryptionHandshake, []byte("foobar")))
 
 	p, err := tp.packer.PackCoalescedPacket(false, maxPacketSize, now, protocol.Version1)
