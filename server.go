@@ -230,7 +230,7 @@ func listenUDP(addr string) (*net.UDPConn, error) {
 // Listen listens for QUIC connections on a given [net.PacketConn].
 // If the PacketConn satisfies the [OOBCapablePacketConn] interface (as a [net.UDPConn] does),
 // ECN and packet info support will be enabled. In this case, packets will be read in batches,
-// and [OOBCapablePacketConn.WriteMsgUDP] will be used instead of [net.PacketConn.WriteTo].
+// and [OOBCapablePacketConn.WriteMsgUDPAddrPort] will be used instead of [net.PacketConn.WriteTo].
 // A single [net.PacketConn] can only be used for a single call to Listen.
 //
 // The [tls.Config] must not be nil and must contain a certificate configuration.

@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/net/ipv4"
 
+	"github.com/quic-go/quic-go/internal/israce"
 	"github.com/quic-go/quic-go/internal/protocol"
 
 	"github.com/stretchr/testify/require"
@@ -134,6 +135,16 @@ func TestReadsMultipleMessagesInOneBatch(t *testing.T) {
 		p.Buffer.Release()
 	}
 	require.Equal(t, 2, bc.callCounter)
+}
+
+func TestWritePacketAllocs(t *testing.T) {
+	if israce.Enabled {
+		t.Skip("the race detector allocates")
+	}
+	c := listenUDP(t, "udp", net.IPv4(127, 0, 0, 1))
+	b := []byte("foobar")
+	addr := c.LocalAddr()
+	require.Zero(t, testing.AllocsPerRun(100, func() { c.WritePacket(b, addr, nil, 0, protocol.ECNUnsupported) }))
 }
 
 func TestWrapWithoutNetConn(t *testing.T) {
