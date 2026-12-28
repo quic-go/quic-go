@@ -9,6 +9,7 @@
 [![PkgGoDev](https://pkg.go.dev/badge/github.com/quic-go/quic-go)](https://pkg.go.dev/github.com/quic-go/quic-go)
 [![Code Coverage](https://img.shields.io/codecov/c/github/quic-go/quic-go/master.svg?style=flat-square)](https://codecov.io/gh/quic-go/quic-go/)
 [![Fuzzing Status](https://oss-fuzz-build-logs.storage.googleapis.com/badges/quic-go.svg)](https://introspector.oss-fuzz.com/project-profile?project=quic-go)
+[![Performance Dashboard](https://img.shields.io/badge/performance-dashboard-blue?style=flat)](https://perf.quic-go.net)
 
 quic-go is an implementation of the QUIC protocol ([RFC 9000](https://datatracker.ietf.org/doc/html/rfc9000), [RFC 9001](https://datatracker.ietf.org/doc/html/rfc9001), [RFC 9002](https://datatracker.ietf.org/doc/html/rfc9002)) in Go.
 
@@ -35,8 +36,6 @@ Related projects:
 * [connect-ip-go](https://github.com/quic-go/connect-ip-go) implements CONNECT-IP ([RFC 9484](https://datatracker.ietf.org/doc/html/rfc9484)).
 
 Detailed documentation can be found on [quic-go.net](https://quic-go.net/docs/).
-
-The [performance dashboard](https://perf.quic-go.net) tracks the throughput and handshake rate of the master branch, compared to [MsQuic](https://github.com/microsoft/msquic).
 
 ## FIPS 140-3
 
