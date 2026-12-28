@@ -305,6 +305,7 @@ func (h *cryptoSetup) NextEvent() Event {
 		return Event{Kind: EventNoEvent}
 	}
 	ev := h.events[0]
+	h.events[0] = Event{} // zero out references to the TLS messages
 	h.events = h.events[1:]
 	return ev
 }
@@ -592,6 +593,7 @@ func (h *cryptoSetup) handshakeComplete() {
 }
 
 func (h *cryptoSetup) SetHandshakeConfirmed() {
+	h.events = nil // all events have been consumed at this point
 	h.aead.SetHandshakeConfirmed()
 	// drop Handshake keys
 	var dropped bool
