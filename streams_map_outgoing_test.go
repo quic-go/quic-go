@@ -536,6 +536,7 @@ func TestStreamsMapOutgoingRandomizedWithCancellation(t *testing.T) {
 			}
 			t.Logf("setting stream limit to %d", limit)
 			m.SetMaxStream(limit)
+			synctest.Wait()
 
 			expectedOpened := int((min(maxStream, limit)-firstStream)/4) + 1
 			for len(seen) < expectedOpened {
