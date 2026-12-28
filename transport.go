@@ -80,7 +80,7 @@ type Transport struct {
 	// 4. It uses Generic Segmentation Offload (GSO) to efficiently send batches of packets (on Linux).
 	//
 	// After passing the connection to the Transport, it's invalid to call [net.PacketConn.ReadFrom],
-	// [net.PacketConn.WriteTo], [OOBCapablePacketConn.ReadMsgUDP], or
+	// [net.PacketConn.WriteTo], [net.UDPConn.ReadMsgUDP], or
 	// [OOBCapablePacketConn.WriteMsgUDP] on the connection.
 	Conn net.PacketConn
 
