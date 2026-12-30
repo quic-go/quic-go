@@ -75,6 +75,19 @@ func TestCongestionControlPrague(t *testing.T) {
 	require.Less(t, throughputBleached, 1.1*bandwidth)
 }
 
+func TestAckFrequency(t *testing.T) {
+	const rtt = 40 * time.Millisecond
+	link := simnet.LinkSettings{Bandwidth: 100_000_000}
+	t.Setenv("QUIC_GO_ENABLE_ACK_FREQUENCY", "false")
+	_, stats := measureBulkTransfer(t, link, rtt, true, quic.CongestionControlNewReno)
+	t.Setenv("QUIC_GO_ENABLE_ACK_FREQUENCY", "true")
+	_, statsAckFreq := measureBulkTransfer(t, link, rtt, true, quic.CongestionControlNewReno)
+	t.Logf("ACKs received: %d, with the ACK frequency extension: %d", stats.PacketsReceived, statsAckFreq.PacketsReceived)
+
+	// the sender only receives ACKs
+	require.Less(t, 2*statsAckFreq.PacketsReceived, stats.PacketsReceived)
+}
+
 // measureBulkTransfer sends 10 MB over a link with the given uplink settings,
 // using the given congestion control algorithm on the sender.
 // It returns the throughput in bits per second, and the sender's connection stats.
