@@ -634,6 +634,8 @@ runLoop:
 				}
 			}
 			if processedUndecryptablePacket {
+				// the packets might have freed up the congestion window, and need to be acknowledged
+				c.scheduleSending()
 				// if we processed any undecryptable packets, jump to the resetting of the timers directly
 				continue
 			}

@@ -434,6 +434,46 @@ func Test0RTTDataLoss(t *testing.T) {
 	})
 }
 
+// When the server's first Handshake packet is lost, the client has to buffer the 1-RTT packets.
+// It can only send its Finished once it has processed the ACKs for its 0-RTT packets.
+func Test0RTTHandshakePacketLoss(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const rtt = 20 * time.Millisecond
+		var sent0RTT, dropped atomic.Bool
+		router := &droppingRouter{Drop: func(p simnet.Packet) bool {
+			if containsPacketType(p.Data, protocol.PacketType0RTT) {
+				sent0RTT.Store(true)
+			}
+			return sent0RTT.Load() && containsPacketType(p.Data, protocol.PacketTypeHandshake) && dropped.CompareAndSwap(false, true)
+		}}
+		clientConn, serverConn, closeFn := newSimnetLinkWithRouter(t, rtt, router)
+		defer closeFn(t)
+		ln, err := quic.ListenEarly(serverConn, getTLSConfig(), getQuicConfig(&quic.Config{Allow0RTT: true}))
+		require.NoError(t, err)
+		defer ln.Close()
+		tlsConf := dialAndReceiveTicket(t, ln, clientConn, nil)
+
+		conn, err := quic.DialEarly(context.Background(), clientConn, ln.Addr(), tlsConf, getQuicConfig(nil))
+		require.NoError(t, err)
+		defer conn.CloseWithError(0, "")
+		str, err := conn.OpenUniStream()
+		require.NoError(t, err)
+		go str.Write(PRData) // fills the congestion window
+		<-conn.HandshakeComplete()
+		clientComplete := time.Now()
+
+		sconn, err := ln.Accept(context.Background())
+		require.NoError(t, err)
+		select {
+		case <-sconn.HandshakeComplete():
+			require.Equal(t, rtt/2, time.Since(clientComplete))
+		case <-time.After(time.Second):
+			t.Fatal("timeout waiting for the server to complete the handshake")
+		}
+		require.True(t, dropped.Load())
+	})
+}
+
 func Test0RTTRetransmitOnRetry(t *testing.T) {
 	t.Run("no retry", func(t *testing.T) {
 		test0RTTRetransmitOnRetry(t, false)
