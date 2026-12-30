@@ -30,6 +30,8 @@ import (
 	"github.com/quic-go/quic-go/quicvarint"
 )
 
+const enableAckFrequencyEnv = "QUIC_GO_ENABLE_ACK_FREQUENCY"
+
 type unpacker interface {
 	UnpackLongHeader(hdr *wire.Header, data []byte) (*unpackedPacket, error)
 	UnpackShortHeader(rcvTime monotime.Time, data []byte) (protocol.PacketNumber, protocol.PacketNumberLen, protocol.KeyPhaseBit, []byte, error)
@@ -529,8 +531,6 @@ var newClientConnection = func(
 	}
 	return w
 }
-
-const enableAckFrequencyEnv = "QUIC_GO_ENABLE_ACK_FREQUENCY"
 
 func isAckFrequencyEnabledUsingEnv() bool {
 	enabled, err := strconv.ParseBool(os.Getenv(enableAckFrequencyEnv))
