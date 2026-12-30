@@ -61,6 +61,11 @@ jobs:
         if: ${{ matrix.race }}
         run: echo "RACEFLAG= -race" >> $GITHUB_ENV
       - run: go version
+      # by default, Go uses the GODEBUG defaults of the Go version in go.mod
+      - name: Use the GODEBUG defaults of the installed Go version
+        run: |
+          go mod edit -godebug=default=$(go env GOVERSION)
+          go mod edit -godebug=default=$(go env GOVERSION) integrationtests/fips/go.mod
       - name: Run tools tests
         run: go test ${{ env.RACEFLAG }} -v -timeout 30s -shuffle=on ./integrationtests/tools/... 2>&1 | go-junit-report -set-exit-code -iocopy -out report_tools.xml
       - name: Run version negotiation tests
@@ -93,7 +98,7 @@ jobs:
           retention-days: 7
       - name: Upload report to Codecov
         if: ${{ !cancelled() && !matrix.race }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           report_type: test_results
           name: Unit tests

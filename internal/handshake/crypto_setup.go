@@ -380,7 +380,7 @@ func (h *cryptoSetup) GetSessionTicket() ([]byte, error) {
 		EarlyData: h.allow0RTT,
 		Extra:     [][]byte{addSessionStateExtraPrefix(h.getDataForSessionTicket())},
 	}); err != nil {
-		return nil, err
+		return nil, wrapError(err)
 	}
 	// If session tickets are disabled, NextEvent will immediately return QUICNoEvent,
 	// and we will return a nil ticket.

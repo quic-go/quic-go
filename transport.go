@@ -27,7 +27,12 @@ type errTransportClosed struct {
 	err error
 }
 
-func (e *errTransportClosed) Unwrap() []error { return []error{net.ErrClosed, e.err} }
+func (e *errTransportClosed) Unwrap() []error {
+	if e.err == nil {
+		return []error{net.ErrClosed}
+	}
+	return []error{net.ErrClosed, e.err}
+}
 
 func (e *errTransportClosed) Error() string {
 	if e.err == nil {
@@ -75,7 +80,7 @@ type Transport struct {
 	// 4. It uses Generic Segmentation Offload (GSO) to efficiently send batches of packets (on Linux).
 	//
 	// After passing the connection to the Transport, it's invalid to call [net.PacketConn.ReadFrom],
-	// [net.PacketConn.WriteTo], [OOBCapablePacketConn.ReadMsgUDP], or
+	// [net.PacketConn.WriteTo], [net.UDPConn.ReadMsgUDP], or
 	// [OOBCapablePacketConn.WriteMsgUDP] on the connection.
 	Conn net.PacketConn
 
@@ -430,6 +435,9 @@ func (t *Transport) init(allowZeroLengthConnIDs bool) error {
 
 			if t.createdConn {
 				conn.Close()
+			} else {
+				// undo the deadline set by maybeStopListening, which has to stay set until listen returns
+				conn.SetReadDeadline(time.Time{})
 			}
 		}()
 		go t.runSendQueue()

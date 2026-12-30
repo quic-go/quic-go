@@ -106,3 +106,11 @@ func (r *RingBuffer[T]) Clear() {
 	r.ring = r.ring[:0]
 	r.headPos = 0
 }
+
+// Trim releases the storage if the ring buffer is empty and its capacity is larger than maxCap.
+func (r *RingBuffer[T]) Trim(maxCap int) {
+	if r.Empty() && cap(r.ring) > maxCap {
+		r.ring = nil
+		r.headPos = 0
+	}
+}

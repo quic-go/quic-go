@@ -100,6 +100,7 @@ type appDataReceivedPacketTracker struct {
 	ignoreBelow      protocol.PacketNumber
 
 	lastPacketECNCE bool // the most recently received packet was ECN-CE marked
+	pendingECNCEAck bool // the next ack-eliciting packet triggers an ACK, since an ECN-CE marked packet was received
 
 	ackQueued bool // true if we need send a new ACK
 
@@ -137,14 +138,19 @@ func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, 
 		h.largestObserved = pn
 		h.largestObservedRcvdTime = rcvTime
 	}
-	previousPacketECNCE := h.lastPacketECNCE
+	// If the threshold is larger than 1, only the first of multiple consecutive ECN-CE marked packets triggers an ACK.
+	// If that packet is not ack-eliciting, the next ack-eliciting packet triggers the ACK
+	// (Section 6.3 of draft-ietf-quic-ack-frequency).
+	if h.ackElicitingThreshold > 1 && ecn == protocol.ECNCE && !h.lastPacketECNCE {
+		h.pendingECNCEAck = true
+	}
 	h.lastPacketECNCE = ecn == protocol.ECNCE
 	if !ackEliciting {
 		return nil
 	}
 	h.ackElicitingPacketsReceivedSinceLastAck++
 	isMissing := h.isMissing(pn)
-	if !h.ackQueued && h.shouldQueueACK(pn, ecn, previousPacketECNCE, isMissing) {
+	if !h.ackQueued && h.shouldQueueACK(pn, ecn, isMissing) {
 		h.QueueACK()
 	}
 	if !h.ackQueued {
@@ -165,11 +171,11 @@ func (h *appDataReceivedPacketTracker) ReceivedPacket(pn protocol.PacketNumber, 
 func (h *appDataReceivedPacketTracker) HandleAckFrequencyFrame(f *wire.AckFrequencyFrame) error {
 	// Section 4 of draft-ietf-quic-ack-frequency requires closing the connection
 	// if the requested value is smaller than the min_ack_delay that we advertised.
-	if f.RequestMaxAckDelay < MinAckDelay {
+	if f.RequestedMaxAckDelay < MinAckDelay {
 		return &qerr.TransportError{
 			ErrorCode:    qerr.ProtocolViolation,
 			FrameType:    uint64(wire.FrameTypeAckFrequency),
-			ErrorMessage: fmt.Sprintf("invalid Requested Max Ack Delay: %s (min_ack_delay: %s)", f.RequestMaxAckDelay, MinAckDelay),
+			ErrorMessage: fmt.Sprintf("invalid Requested Max Ack Delay: %s (min_ack_delay: %s)", f.RequestedMaxAckDelay, MinAckDelay),
 		}
 	}
 	if f.SequenceNumber < h.nextAckFrequencySeq {
@@ -180,7 +186,7 @@ func (h *appDataReceivedPacketTracker) HandleAckFrequencyFrame(f *wire.AckFreque
 	// For example, if every other packet is lost, every packet we receive starts a new range.
 	// If the threshold was larger than that, we'd drop ranges before sending an ACK for them.
 	h.ackElicitingThreshold = int(min(f.AckElicitingThreshold, protocol.MaxNumAckRanges-1))
-	h.maxAckDelay = f.RequestMaxAckDelay - protocol.TimerGranularity
+	h.maxAckDelay = f.RequestedMaxAckDelay - protocol.TimerGranularity
 	h.reorderingThreshold = f.ReorderingThreshold
 	return nil
 }
@@ -220,7 +226,7 @@ func (h *appDataReceivedPacketTracker) hasNewMissingPackets() bool {
 	return h.packetHistory.HighestMissingUpTo(h.largestObserved-h.reorderingThreshold) > largestReportedMissing
 }
 
-func (h *appDataReceivedPacketTracker) shouldQueueACK(pn protocol.PacketNumber, ecn protocol.ECN, previousPacketECNCE, wasMissing bool) bool {
+func (h *appDataReceivedPacketTracker) shouldQueueACK(pn protocol.PacketNumber, ecn protocol.ECN, wasMissing bool) bool {
 	// Send an ACK if this packet was reported missing in an ACK sent before.
 	// Ack decimation with reordering relies on the timer to send an ACK, but if
 	// missing packets we reported in the previous ACK, send an ACK immediately.
@@ -244,11 +250,9 @@ func (h *appDataReceivedPacketTracker) shouldQueueACK(pn protocol.PacketNumber, 
 		return true
 	}
 
-	// Queue an ACK if the packet was ECN-CE marked.
-	// If the threshold is larger than 1, only the first of multiple consecutive ECN-CE marked packets
-	// is acknowledged immediately (Section 6.3 of draft-ietf-quic-ack-frequency).
-	if ecn == protocol.ECNCE && (h.ackElicitingThreshold <= 1 || !previousPacketECNCE) {
-		h.logger.Debugf("\tQueuing ACK because the packet was ECN-CE marked.")
+	// If the threshold is 0 or 1, every ECN-CE marked packet triggers an ACK.
+	if h.pendingECNCEAck || (h.ackElicitingThreshold <= 1 && ecn == protocol.ECNCE) {
+		h.logger.Debugf("\tQueuing ACK because a packet was ECN-CE marked.")
 		return true
 	}
 	return false
@@ -275,6 +279,7 @@ func (h *appDataReceivedPacketTracker) GetAckFrame(now monotime.Time, onlyIfQueu
 	}
 	ack.DelayTime = max(0, now.Sub(h.largestObservedRcvdTime))
 	h.ackQueued = false
+	h.pendingECNCEAck = false
 	h.ackAlarm = 0
 	h.ackElicitingPacketsReceivedSinceLastAck = 0
 	return ack

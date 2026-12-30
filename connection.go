@@ -2062,8 +2062,7 @@ func (c *Conn) handleFrame(
 // queuePacket queues a packet received by the pathReceiver source,
 // i.e. on the Transport that source is registered with.
 func (c *Conn) queuePacket(p receivedPacket, source *pathReceiver) {
-	// Discard packets once the amount of queued packets is larger than
-	// the channel size, protocol.MaxConnUnprocessedPackets
+	// Discard packets once maxConnUnprocessedPackets packets are queued.
 	if !c.receivedPackets.Push(p, source) {
 		if c.qlogger != nil {
 			var datagramPayloadChecksum qlog.DatagramPayloadChecksum
@@ -2371,18 +2370,11 @@ func (c *Conn) handleCloseError(closeErr *closeError) {
 	var transportErrorCode *qlog.TransportErrorCode
 	var applicationErrorCode *qlog.ApplicationErrorCode
 	switch {
-	case errors.Is(e, qerr.ErrIdleTimeout),
-		errors.Is(e, qerr.ErrHandshakeTimeout):
-		trigger = qlog.ConnectionCloseTriggerIdleTimeout
-	case isStatelessReset:
-		trigger = qlog.ConnectionCloseTriggerStatelessReset
-	case isVersionNegotiation, isSwitchVersion:
-		trigger = qlog.ConnectionCloseTriggerVersionMismatch
-	case isApplicationError:
-		trigger = qlog.ConnectionCloseTriggerApplication
-		isRemoteClose = applicationErr.Remote
-		reason = applicationErr.ErrorMessage
-		applicationErrorCode = &applicationErr.ErrorCode
+	// The order matters: isTransportError has to be checked first.
+	// If a TLS callback fails, the TransportError wraps the error returned by the callback.
+	// This might be an error from a different QUIC connection. If it's a remote ApplicationError,
+	// checking isApplicationError first would make us treat this as a remote close,
+	// and we wouldn't send a CONNECTION_CLOSE.
 	case isTransportError:
 		//nolint:exhaustive // all other error codes are errors
 		switch transportErr.ErrorCode {
@@ -2396,6 +2388,18 @@ func (c *Conn) handleCloseError(closeErr *closeError) {
 		isRemoteClose = transportErr.Remote
 		reason = transportErr.ErrorMessage
 		transportErrorCode = &transportErr.ErrorCode
+	case errors.Is(e, qerr.ErrIdleTimeout),
+		errors.Is(e, qerr.ErrHandshakeTimeout):
+		trigger = qlog.ConnectionCloseTriggerIdleTimeout
+	case isStatelessReset:
+		trigger = qlog.ConnectionCloseTriggerStatelessReset
+	case isVersionNegotiation, isSwitchVersion:
+		trigger = qlog.ConnectionCloseTriggerVersionMismatch
+	case isApplicationError:
+		trigger = qlog.ConnectionCloseTriggerApplication
+		isRemoteClose = applicationErr.Remote
+		reason = applicationErr.ErrorMessage
+		applicationErrorCode = &applicationErr.ErrorCode
 	case closeErr.immediate:
 		e = closeErr.err
 	default:
@@ -2594,6 +2598,9 @@ func (c *Conn) checkVersionInformation(vi wire.VersionInformation) error {
 	return nil
 }
 
+// the ACK frequency extension is not enabled yet
+const enableAckFrequency = false
+
 func (c *Conn) applyTransportParameters() {
 	params := c.peerParams.Load()
 	// Our local idle timeout will always be > 0.
@@ -2607,6 +2614,9 @@ func (c *Conn) applyTransportParameters() {
 	c.frameParser.SetAckDelayExponent(params.AckDelayExponent)
 	c.framer.UpdateSendWindow(params.InitialMaxData)
 	c.rttStats.SetMaxAckDelay(params.MaxAckDelay)
+	if enableAckFrequency && params.MinAckDelay != nil {
+		c.sentPacketHandler.EnableAckFrequency()
+	}
 	c.connIDGenerator.SetMaxActiveConnIDs(params.ActiveConnectionIDLimit)
 	if params.StatelessResetToken != nil {
 		c.connIDManager.SetStatelessResetToken(*params.StatelessResetToken)
@@ -2882,6 +2892,7 @@ func (c *Conn) maybeSendAckOnlyPacket(now monotime.Time) error {
 
 func (c *Conn) sendProbePacket(sendMode ackhandler.SendMode, now monotime.Time) error {
 	var encLevel protocol.EncryptionLevel
+	var immediateAck bool
 	//nolint:exhaustive // We only need to handle the PTO send modes here.
 	switch sendMode {
 	case ackhandler.SendPTOInitial:
@@ -2890,6 +2901,8 @@ func (c *Conn) sendProbePacket(sendMode ackhandler.SendMode, now monotime.Time) 
 		encLevel = protocol.EncryptionHandshake
 	case ackhandler.SendPTOAppData:
 		encLevel = protocol.Encryption1RTT
+		// the peer sends the min_ack_delay transport parameter if it supports the ACK frequency extension
+		immediateAck = enableAckFrequency && c.peerParams.Load().MinAckDelay != nil
 	default:
 		return fmt.Errorf("connection BUG: unexpected send mode: %d", sendMode)
 	}
@@ -2901,14 +2914,14 @@ func (c *Conn) sendProbePacket(sendMode ackhandler.SendMode, now monotime.Time) 
 			break
 		}
 		var err error
-		packet, err = c.packer.PackPTOProbePacket(encLevel, c.maxPacketSize(), false, now, c.version)
+		packet, err = c.packer.PackPTOProbePacket(encLevel, c.maxPacketSize(), false, immediateAck, now, c.version)
 		if err != nil {
 			return err
 		}
 	}
 	if packet == nil {
 		var err error
-		packet, err = c.packer.PackPTOProbePacket(encLevel, c.maxPacketSize(), true, now, c.version)
+		packet, err = c.packer.PackPTOProbePacket(encLevel, c.maxPacketSize(), true, immediateAck, now, c.version)
 		if err != nil {
 			return err
 		}

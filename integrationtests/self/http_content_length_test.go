@@ -54,6 +54,11 @@ func TestHTTPResponseContentLength(t *testing.T) {
 			handler: func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Content-Length", "6") },
 		},
 		{
+			name:    "HEAD response without a body",
+			method:  http.MethodHead,
+			handler: func(http.ResponseWriter, *http.Request) {},
+		},
+		{
 			name:    "204 response",
 			method:  http.MethodGet,
 			handler: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) },

@@ -582,15 +582,19 @@ func testSentPacketHandlerAmplificationLimitServer(t *testing.T, addressValidate
 
 func TestSentPacketHandlerAmplificationLimitClient(t *testing.T) {
 	t.Run("handshake ACK", func(t *testing.T) {
-		testSentPacketHandlerAmplificationLimitClient(t, false)
+		testSentPacketHandlerAmplificationLimitClient(t, false, false)
+	})
+
+	t.Run("handshake ACK, with 0-RTT packet in flight", func(t *testing.T) {
+		testSentPacketHandlerAmplificationLimitClient(t, true, false)
 	})
 
 	t.Run("drop Handshake without ACK", func(t *testing.T) {
-		testSentPacketHandlerAmplificationLimitClient(t, true)
+		testSentPacketHandlerAmplificationLimitClient(t, false, true)
 	})
 }
 
-func testSentPacketHandlerAmplificationLimitClient(t *testing.T, dropHandshake bool) {
+func testSentPacketHandlerAmplificationLimitClient(t *testing.T, with0RTT, dropHandshake bool) {
 	var eventRecorder events.Recorder
 	sph := NewSentPacketHandler(
 		0,
@@ -609,6 +613,9 @@ func testSentPacketHandlerAmplificationLimitClient(t *testing.T, dropHandshake b
 	require.Equal(t, SendAny, sph.SendMode(monotime.Now()))
 	pn := sph.PopPacketNumber(protocol.PacketNumberSpaceInitial)
 	sph.SentPacket(monotime.Now(), pn, protocol.InvalidPacketNumber, nil, []Frame{{Frame: &wire.PingFrame{}}}, protocol.EncryptionInitial, protocol.ECNNon, 999, false, false)
+	if with0RTT {
+		sph.SentPacket(monotime.Now(), sph.PopPacketNumber(protocol.PacketNumberSpaceAppData), protocol.InvalidPacketNumber, nil, []Frame{{Frame: &wire.PingFrame{}}}, protocol.Encryption0RTT, protocol.ECNNon, 999, false, false)
+	}
 	// it's not surprising that the loss detection timer is set, as this packet might be lost...
 	require.NotZero(t, sph.GetLossDetectionTimeout())
 	// ... but it's still set after receiving an ACK for this packet,
@@ -1465,6 +1472,40 @@ func TestSentPacketHandlerCongestion(t *testing.T) {
 	cong.EXPECT().OnPacketSent(now, pn, protocol.ByteCount(1000), true)
 	sph.SentPacket(now, pn, protocol.InvalidPacketNumber, nil, []Frame{packets.NewPingFrame(pn)}, protocol.EncryptionInitial, protocol.ECNNon, 1000, false, false)
 	require.Equal(t, protocol.ByteCount(2000), sph.(*sentPacketHandler).getBytesInFlight())
+}
+
+func TestSentPacketHandlerAckFrequency(t *testing.T) {
+	const maxAckDelay = 42 * time.Millisecond
+	rttStats := utils.NewRTTStats()
+	rttStats.SetMaxAckDelay(maxAckDelay)
+	sph := NewSentPacketHandler(0, 1200, rttStats, &utils.ConnectionStats{}, true, false, congestion.AlgorithmNewReno, nil, protocol.PerspectiveClient, nil, utils.DefaultLogger)
+	cong := mocks.NewMockSendAlgorithm(gomock.NewController(t))
+	sph.(*sentPacketHandler).congestion = cong
+	getFrame := func(threshold uint64) (Frame, bool) {
+		cong.EXPECT().AckElicitingThreshold().Return(threshold)
+		return sph.GetAckFrequencyFrame(protocol.MaxByteCount, protocol.Version1)
+	}
+
+	_, ok := sph.GetAckFrequencyFrame(protocol.MaxByteCount, protocol.Version1)
+	require.False(t, ok)
+	sph.EnableAckFrequency()
+	// the default value doesn't need to be requested
+	_, ok = getFrame(1)
+	require.False(t, ok)
+	f, ok := getFrame(5)
+	require.True(t, ok)
+	require.Equal(t, &wire.AckFrequencyFrame{AckElicitingThreshold: 5, RequestedMaxAckDelay: maxAckDelay, ReorderingThreshold: 1}, f.Frame)
+	// only one frame is in flight at a time
+	_, ok = getFrame(1)
+	require.False(t, ok)
+	// a lost frame is replaced by a frame with the current value
+	f.Handler.OnLost(f.Frame)
+	f, ok = getFrame(5)
+	require.True(t, ok)
+	require.Equal(t, &wire.AckFrequencyFrame{SequenceNumber: 1, AckElicitingThreshold: 5, RequestedMaxAckDelay: maxAckDelay, ReorderingThreshold: 1}, f.Frame)
+	f.Handler.OnAcked(f.Frame)
+	_, ok = getFrame(5)
+	require.False(t, ok)
 }
 
 func TestSentPacketHandlerRetry(t *testing.T) {

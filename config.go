@@ -58,13 +58,15 @@ func populateConfig(config *Config) *Config {
 	if len(versions) == 0 {
 		versions = protocol.SupportedVersions
 	}
+	// leave enough room to double the timeout and add it to the current time without overflowing
+	const maxTimeout = 1 << 61 // about 73 years
 	handshakeIdleTimeout := protocol.DefaultHandshakeIdleTimeout
 	if config.HandshakeIdleTimeout != 0 {
-		handshakeIdleTimeout = config.HandshakeIdleTimeout
+		handshakeIdleTimeout = min(config.HandshakeIdleTimeout, maxTimeout)
 	}
 	idleTimeout := protocol.DefaultIdleTimeout
 	if config.MaxIdleTimeout != 0 {
-		idleTimeout = config.MaxIdleTimeout
+		idleTimeout = min(config.MaxIdleTimeout, maxTimeout)
 	}
 	initialStreamReceiveWindow := config.InitialStreamReceiveWindow
 	if initialStreamReceiveWindow == 0 {

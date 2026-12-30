@@ -2,8 +2,10 @@ package quic
 
 import (
 	"testing"
+	"time"
 
-	"github.com/quic-go/quic-go/internal/protocol"
+	"github.com/quic-go/quic-go/internal/israce"
+	"github.com/quic-go/quic-go/internal/monotime"
 	"github.com/quic-go/quic-go/internal/udp"
 
 	"github.com/stretchr/testify/require"
@@ -62,7 +64,7 @@ func TestReceivedPacketQueueLimits(t *testing.T) {
 
 	// the main and the side queue have their own limit
 	for _, h := range []*pathReceiver{h1, h2} {
-		for range protocol.MaxConnUnprocessedPackets {
+		for range maxConnUnprocessedPackets {
 			require.True(t, q.Push(receivedPacket{}, h))
 		}
 		require.False(t, q.Push(receivedPacket{}, h))
@@ -75,7 +77,7 @@ func TestReceivedPacketQueueLimits(t *testing.T) {
 		q.Pop()
 		n++
 	}
-	require.Equal(t, 2*protocol.MaxConnUnprocessedPackets, n)
+	require.Equal(t, 2*maxConnUnprocessedPackets, n)
 }
 
 func TestReceivedPacketQueueClear(t *testing.T) {
@@ -88,4 +90,34 @@ func TestReceivedPacketQueueClear(t *testing.T) {
 	require.True(t, q.Push(receivedPacket{data: []byte("bar"), buffer: udp.GetPacketBuffer()}, h2))
 	q.Clear()
 	require.True(t, q.Empty())
+}
+
+func TestReceivedPacketQueueStorage(t *testing.T) {
+	if israce.Enabled {
+		t.Skip("the race detector allocates")
+	}
+	h1 := &pathReceiver{id: 1}
+	h2 := &pathReceiver{id: 2}
+	for _, h := range []*pathReceiver{h1, h2} { // main and side queue
+		var q receivedPacketQueue
+		q.Init(h1)
+		now := monotime.Now()
+		pushAndDrain := func(n int) {
+			for range n {
+				q.Push(receivedPacket{rcvTime: now}, h)
+			}
+			for !q.Empty() {
+				q.Pop()
+			}
+		}
+		allocs := func(interval time.Duration) float64 {
+			return testing.AllocsPerRun(10, func() {
+				now = now.Add(interval)
+				pushAndDrain(1)
+				pushAndDrain(maxIdleQueueCap + 1)
+			})
+		}
+		require.Zero(t, allocs(burstStorageRetention-1))
+		require.NotZero(t, allocs(burstStorageRetention))
+	}
 }

@@ -562,8 +562,8 @@ func (s *Server) handleConn(conn *quic.Conn) error {
 		// This allows us to keep accepting (and resetting) streams after graceful shutdown has started.
 		str, err := conn.AcceptStream(ctx)
 		if err != nil {
-			// the underlying connection was closed (by either side)
-			if conn.Context().Err() != nil {
+			// ctx wasn't canceled, so the underlying connection was closed (by either side)
+			if ctx.Err() == nil {
 				appErr, ok := errors.AsType[*quic.ApplicationError](err)
 				if !ok || appErr.ErrorCode != quic.ApplicationErrorCode(ErrCodeNoError) {
 					handleErr = fmt.Errorf("accepting stream failed: %w", maybeReplaceError(err))
@@ -576,14 +576,7 @@ func (s *Server) handleConn(conn *quic.Conn) error {
 				handleErr = http.ErrServerClosed
 				break
 			}
-			inGracefulShutdown = s.graceCtx.Err() != nil
-			if !inGracefulShutdown {
-				appErr, ok := errors.AsType[*quic.ApplicationError](err)
-				if !ok || appErr.ErrorCode != quic.ApplicationErrorCode(ErrCodeNoError) {
-					handleErr = fmt.Errorf("accepting stream failed: %w", maybeReplaceError(err))
-				}
-				break
-			}
+			inGracefulShutdown = true
 
 			// gracefully closed, send GOAWAY frame and wait for requests to complete or grace period to end
 			// new requests will be rejected and shouldn't be sent

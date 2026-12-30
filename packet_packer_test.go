@@ -43,6 +43,7 @@ func newTestPacketPacker(t *testing.T, mockCtrl *gomock.Controller, pers protoco
 	require.Equal(t, testPackerConnIDLen, destConnID.Len())
 	cryptoStreamManager := newCryptoStreamManager(pers)
 	pnManager := mockackhandler.NewMockSentPacketHandler(mockCtrl)
+	pnManager.EXPECT().GetAckFrequencyFrame(gomock.Any(), gomock.Any()).AnyTimes()
 	framer := NewMockFrameSource(mockCtrl)
 	ackFramer := NewMockAckFrameSource(mockCtrl)
 	sealingManager := NewMockSealingManager(mockCtrl)
@@ -168,7 +169,7 @@ func TestPackLongHeaders(t *testing.T) {
 }
 
 func testPackLongHeaders(t *testing.T, includeACK bool) {
-	const maxPacketSize protocol.ByteCount = 1234
+	const maxPacketSize protocol.ByteCount = 1334
 	mockCtrl := gomock.NewController(t)
 	tp := newTestPacketPacker(t, mockCtrl, protocol.PerspectiveClient)
 	token := make([]byte, 20)
@@ -187,7 +188,7 @@ func testPackLongHeaders(t *testing.T, includeACK bool) {
 	tp.ackFramer.EXPECT().GetAckFrame(protocol.EncryptionInitial, now, false)
 	var numRanges int
 	if includeACK {
-		ack := generateLargeACKFrame(t, maxPacketSize-1000)
+		ack := generateLargeACKFrame(t, maxPacketSize-1100)
 		numRanges = len(ack.AckRanges)
 		tp.ackFramer.EXPECT().GetAckFrame(protocol.EncryptionHandshake, now, false).Return(ack)
 	} else {
@@ -198,7 +199,7 @@ func testPackLongHeaders(t *testing.T, includeACK bool) {
 	clientHello, err := getClientHello("quic-go.net")
 	require.NoError(t, err)
 	require.NoError(t, tp.cryptoStreamManager.Write(protocol.EncryptionInitial, clientHello))
-	require.NoError(t, tp.cryptoStreamManager.Write(protocol.EncryptionInitial, make([]byte, 900-len(clientHello)))) // add some more data
+	require.NoError(t, tp.cryptoStreamManager.Write(protocol.EncryptionInitial, make([]byte, 1000-len(clientHello)))) // add some more data
 	require.NoError(t, tp.cryptoStreamManager.Write(protocol.EncryptionHandshake, []byte("foobar")))
 
 	p, err := tp.packer.PackCoalescedPacket(false, maxPacketSize, now, protocol.Version1)
@@ -282,7 +283,7 @@ func TestPackOversizedInitialPacket(t *testing.T) {
 				p, err = tp.packer.PackConnectionClose(&qerr.TransportError{ErrorCode: qerr.ProtocolViolation}, protocol.MinInitialPacketSize, protocol.Version1)
 			case "PTO probe":
 				tp.ackFramer.EXPECT().GetAckFrame(protocol.EncryptionInitial, gomock.Any(), true)
-				p, err = tp.packer.PackPTOProbePacket(protocol.EncryptionInitial, protocol.MinInitialPacketSize, true, monotime.Now(), protocol.Version1)
+				p, err = tp.packer.PackPTOProbePacket(protocol.EncryptionInitial, protocol.MinInitialPacketSize, true, false, monotime.Now(), protocol.Version1)
 			}
 			require.ErrorContains(t, err, "packet too large")
 			require.Nil(t, p)
@@ -656,6 +657,21 @@ func TestPack1RTTPacketWithACK(t *testing.T) {
 	require.Equal(t, ack, p.Ack)
 }
 
+func TestPack1RTTAckFrequencyFrame(t *testing.T) {
+	mockCtrl := gomock.NewController(t, gomock.WithOverridableExpectations())
+	tp := newTestPacketPacker(t, mockCtrl, protocol.PerspectiveServer)
+	tp.pnManager.EXPECT().PeekPacketNumber(protocol.PacketNumberSpaceAppData).Return(protocol.PacketNumber(42), protocol.PacketNumberLen2)
+	tp.sealingManager.EXPECT().Get1RTTSealer().Return(newMockShortHeaderSealer(mockCtrl), nil)
+	tp.ackFramer.EXPECT().GetAckFrame(protocol.Encryption1RTT, gomock.Any(), gomock.Any())
+	af := ackhandler.Frame{Frame: &wire.AckFrequencyFrame{AckElicitingThreshold: 5}}
+	tp.pnManager.EXPECT().GetAckFrequencyFrame(gomock.Any(), protocol.Version1).Return(af, true)
+	tp.framer.EXPECT().HasData()
+	tp.pnManager.EXPECT().PopPacketNumber(protocol.PacketNumberSpaceAppData).Return(protocol.PacketNumber(42))
+	p, err := tp.packer.AppendPacket(udp.GetPacketBuffer(), protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.NoError(t, err)
+	require.Equal(t, []ackhandler.Frame{af}, p.Frames)
+}
+
 func TestPack1RTTCryptoFrames(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	tp := newTestPacketPacker(t, mockCtrl, protocol.PerspectiveServer)
@@ -908,7 +924,7 @@ func TestPackLongHeaderPadToAtLeast4Bytes(t *testing.T) {
 	tp.ackFramer.EXPECT().GetAckFrame(protocol.EncryptionHandshake, gomock.Any(), true)
 
 	// a probe packet without any data only contains a PING frame
-	packet, err := tp.packer.PackPTOProbePacket(protocol.EncryptionHandshake, protocol.MaxByteCount, true, monotime.Now(), protocol.Version1)
+	packet, err := tp.packer.PackPTOProbePacket(protocol.EncryptionHandshake, protocol.MaxByteCount, true, false, monotime.Now(), protocol.Version1)
 	require.NoError(t, err)
 	require.NotNil(t, packet)
 	require.Len(t, packet.longHdrPackets, 1)
@@ -1026,7 +1042,7 @@ func testPackProbePacket(t *testing.T, encLevel protocol.EncryptionLevel, perspe
 	tp.pnManager.EXPECT().PeekPacketNumber(encLevel.PacketNumberSpace()).Return(protocol.PacketNumber(0x42), protocol.PacketNumberLen2)
 	tp.pnManager.EXPECT().PopPacketNumber(encLevel.PacketNumberSpace()).Return(protocol.PacketNumber(0x42))
 
-	p, err := tp.packer.PackPTOProbePacket(encLevel, maxPacketSize, false, monotime.Now(), protocol.Version1)
+	p, err := tp.packer.PackPTOProbePacket(encLevel, maxPacketSize, false, false, monotime.Now(), protocol.Version1)
 	require.NoError(t, err)
 	require.NotNil(t, p)
 	require.Len(t, p.longHdrPackets, 1)
@@ -1050,10 +1066,19 @@ func testPackProbePacket(t *testing.T, encLevel protocol.EncryptionLevel, perspe
 }
 
 func TestPack1RTTProbePacket(t *testing.T) {
+	t.Run("without IMMEDIATE_ACK", func(t *testing.T) { testPack1RTTProbePacket(t, false) })
+	t.Run("with IMMEDIATE_ACK", func(t *testing.T) { testPack1RTTProbePacket(t, true) })
+}
+
+func testPack1RTTProbePacket(t *testing.T, immediateAck bool) {
 	const maxPacketSize protocol.ByteCount = 999
 
 	mockCtrl := gomock.NewController(t)
 	tp := newTestPacketPacker(t, mockCtrl, protocol.PerspectiveServer)
+	var expectedFrames []ackhandler.Frame
+	if immediateAck {
+		expectedFrames = []ackhandler.Frame{{Frame: &wire.ImmediateAckFrame{}}}
+	}
 	tp.sealingManager.EXPECT().Get1RTTSealer().Return(newMockShortHeaderSealer(mockCtrl), nil)
 	tp.ackFramer.EXPECT().GetAckFrame(protocol.Encryption1RTT, gomock.Any(), false)
 	tp.pnManager.EXPECT().PeekPacketNumber(protocol.PacketNumberSpaceAppData).Return(protocol.PacketNumber(0x42), protocol.PacketNumberLen2)
@@ -1068,14 +1093,14 @@ func TestPack1RTTProbePacket(t *testing.T) {
 		},
 	)
 
-	p, err := tp.packer.PackPTOProbePacket(protocol.Encryption1RTT, maxPacketSize, false, monotime.Now(), protocol.Version1)
+	p, err := tp.packer.PackPTOProbePacket(protocol.Encryption1RTT, maxPacketSize, false, immediateAck, monotime.Now(), protocol.Version1)
 	require.NoError(t, err)
 	require.NotNil(t, p)
 	require.True(t, p.IsOnlyShortHeaderPacket())
 	require.Empty(t, p.longHdrPackets)
 	require.NotNil(t, p.shortHdrPacket)
 	packet := p.shortHdrPacket
-	require.Empty(t, packet.Frames)
+	require.Equal(t, expectedFrames, packet.Frames)
 	require.Len(t, packet.StreamFrames, 1)
 	require.Equal(t, maxPacketSize, packet.Length)
 }
@@ -1110,13 +1135,13 @@ func testPackPTOProbePacketNothingToPack(t *testing.T, encLevel protocol.Encrypt
 	tp.ackFramer.EXPECT().GetAckFrame(encLevel, gomock.Any(), true).Times(2)
 
 	// don't force a PING to be sent
-	packet, err := tp.packer.PackPTOProbePacket(encLevel, maxPacketSize, false, monotime.Now(), protocol.Version1)
+	packet, err := tp.packer.PackPTOProbePacket(encLevel, maxPacketSize, false, false, monotime.Now(), protocol.Version1)
 	require.NoError(t, err)
 	require.Nil(t, packet)
 
 	// now force a PING to be sent
 	tp.pnManager.EXPECT().PopPacketNumber(encLevel.PacketNumberSpace()).Return(protocol.PacketNumber(0x42))
-	packet, err = tp.packer.PackPTOProbePacket(encLevel, maxPacketSize, true, monotime.Now(), protocol.Version1)
+	packet, err = tp.packer.PackPTOProbePacket(encLevel, maxPacketSize, true, false, monotime.Now(), protocol.Version1)
 	require.NoError(t, err)
 	require.NotNil(t, packet)
 	var frames []ackhandler.Frame
