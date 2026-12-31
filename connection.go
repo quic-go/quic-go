@@ -3349,6 +3349,11 @@ func (c *Conn) AddPath(t *Transport) (*Path, error) {
 	default:
 		return nil, errors.New("cannot add path before handshake completion")
 	}
+	select {
+	case <-c.ctx.Done():
+		return nil, context.Cause(c.ctx)
+	default:
+	}
 	if c.peerParams.Load().DisableActiveMigration {
 		return nil, errors.New("server disabled connection migration")
 	}

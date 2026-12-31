@@ -3995,3 +3995,18 @@ func TestConnectionSendEmptyDatagram(t *testing.T) {
 	// an empty DATAGRAM frame with a length field is 2 bytes
 	require.Equal(t, &DatagramTooLargeError{}, tc.conn.SendDatagram(nil))
 }
+
+func TestConnectionMigrationAfterClose(t *testing.T) {
+	tc := newClientTestConnection(t, nil, nil, false, connectionOptHandshakeConfirmed())
+	tc.connRunner.EXPECT().Remove(gomock.Any()).AnyTimes()
+
+	errChan := make(chan error, 1)
+	go func() { errChan <- tc.conn.run() }()
+
+	closeErr := &ApplicationError{ErrorCode: 42, ErrorMessage: "closing"}
+	tc.conn.destroy(closeErr)
+	require.ErrorIs(t, <-errChan, closeErr)
+
+	_, err := tc.conn.AddPath(&Transport{})
+	require.ErrorIs(t, err, closeErr)
+}
