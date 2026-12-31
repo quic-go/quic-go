@@ -21,12 +21,16 @@ import (
 	"github.com/quic-go/quic-go/qlog"
 	"github.com/quic-go/quic-go/qlogwriter"
 	"github.com/quic-go/quic-go/testutils/events"
+	"github.com/quic-go/quic-go/testutils/simnet"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-type testServer struct{ *baseServer }
+type testServer struct {
+	*baseServer
+	clientConn net.PacketConn // receives the packets sent by the server
+}
 
 type serverOpts struct {
 	eventRecorder             *events.Recorder
@@ -61,11 +65,12 @@ type serverOpts struct {
 
 func newTestServer(t *testing.T, serverOpts *serverOpts) *testServer {
 	t.Helper()
-	c, err := udp.Wrap(newUDPConnLocalhost(t))
+	clientConn, conn, closeFn := newSimnetLink(t, 0)
+	c, err := udp.Wrap(conn)
 	require.NoError(t, err)
 	verifySourceAddress := func(net.Addr) bool { return serverOpts.useRetry }
 	config := populateConfig(serverOpts.config)
-	tr := &Transport{Conn: newUDPConnLocalhost(t)}
+	tr := &Transport{Conn: conn}
 	tr.init(true)
 	s := newServer(
 		c,
@@ -87,8 +92,9 @@ func newTestServer(t *testing.T, serverOpts *serverOpts) *testServer {
 	t.Cleanup(func() {
 		s.Close()
 		tr.Close()
+		closeFn()
 	})
-	return &testServer{s}
+	return &testServer{baseServer: s, clientConn: clientConn}
 }
 
 func getLongHeaderPacketEncrypted(t *testing.T, remoteAddr net.Addr, extHdr *wire.ExtendedHeader, data []byte) receivedPacket {
@@ -136,7 +142,7 @@ func getValidInitialPacket(t *testing.T, raddr net.Addr, srcConnID, destConnID p
 //  2. reads and parses the packet sent by the server
 func checkConnectionClose(
 	t *testing.T,
-	conn *net.UDPConn,
+	conn net.PacketConn,
 	eventRecorder *events.Recorder,
 	expectedSrcConnID protocol.ConnectionID,
 	expectedDestConnID protocol.ConnectionID,
@@ -146,7 +152,7 @@ func checkConnectionClose(
 
 	conn.SetReadDeadline(time.Now().Add(time.Second))
 	b := make([]byte, 1500)
-	n, _, err := conn.ReadFromUDP(b)
+	n, _, err := conn.ReadFrom(b)
 	require.NoError(t, err)
 	parsedHdr, _, _, err := wire.ParsePacket(b[:n])
 	require.NoError(t, err)
@@ -174,7 +180,7 @@ func checkConnectionClose(
 }
 
 func checkRetry(t *testing.T,
-	conn *net.UDPConn,
+	conn net.PacketConn,
 	eventRecorder *events.Recorder,
 	expectedDestConnID protocol.ConnectionID,
 ) {
@@ -182,7 +188,7 @@ func checkRetry(t *testing.T,
 
 	conn.SetReadDeadline(time.Now().Add(time.Second))
 	b := make([]byte, 1500)
-	n, _, err := conn.ReadFromUDP(b)
+	n, _, err := conn.ReadFrom(b)
 	require.NoError(t, err)
 	parsedHdr, _, _, err := wire.ParsePacket(b[:n])
 	require.NoError(t, err)
@@ -235,10 +241,8 @@ func TestListenAddr(t *testing.T) {
 
 func TestServerPacketDropping(t *testing.T) {
 	t.Run("destination connection ID too short", func(t *testing.T) {
-		conn := newUDPConnLocalhost(t)
 		testServerDroppedPacket(t,
-			conn,
-			getValidInitialPacket(t, conn.LocalAddr(), randConnID(5), randConnID(7)),
+			getValidInitialPacket(t, nil, randConnID(5), randConnID(7)),
 			protocol.Version1,
 			qlog.PacketTypeInitial,
 			qlog.PacketDropUnexpectedPacket,
@@ -246,9 +250,8 @@ func TestServerPacketDropping(t *testing.T) {
 	})
 
 	t.Run("Initial packet too small", func(t *testing.T) {
-		conn := newUDPConnLocalhost(t)
 		p := getLongHeaderPacket(t,
-			conn.LocalAddr(),
+			nil,
 			&wire.ExtendedHeader{
 				Header: wire.Header{
 					Type:             protocol.PacketTypeInitial,
@@ -262,7 +265,6 @@ func TestServerPacketDropping(t *testing.T) {
 		require.Greater(t, len(p.data), protocol.MinInitialPacketSize-100)
 		require.Less(t, len(p.data), protocol.MinInitialPacketSize)
 		testServerDroppedPacket(t,
-			conn,
 			p,
 			protocol.Version1,
 			qlog.PacketTypeInitial,
@@ -272,9 +274,8 @@ func TestServerPacketDropping(t *testing.T) {
 
 	// we should not send a Version Negotiation packet if the packet is smaller than 1200 bytes
 	t.Run("packet of unknown version, too small", func(t *testing.T) {
-		conn := newUDPConnLocalhost(t)
 		p := getLongHeaderPacket(t,
-			conn.LocalAddr(),
+			nil,
 			&wire.ExtendedHeader{
 				Header: wire.Header{
 					Type:             protocol.PacketTypeInitial,
@@ -288,7 +289,6 @@ func TestServerPacketDropping(t *testing.T) {
 		require.Greater(t, len(p.data), protocol.MinUnknownVersionPacketSize-100)
 		require.Less(t, len(p.data), protocol.MinUnknownVersionPacketSize)
 		testServerDroppedPacket(t,
-			conn,
 			p,
 			0x42,
 			qlog.PacketTypeUnknown,
@@ -297,11 +297,9 @@ func TestServerPacketDropping(t *testing.T) {
 	})
 
 	t.Run("not an Initial packet", func(t *testing.T) {
-		conn := newUDPConnLocalhost(t)
 		testServerDroppedPacket(t,
-			conn,
 			getLongHeaderPacket(t,
-				conn.LocalAddr(),
+				nil,
 				&wire.ExtendedHeader{
 					Header: wire.Header{
 						Type:             protocol.PacketTypeHandshake,
@@ -320,18 +318,15 @@ func TestServerPacketDropping(t *testing.T) {
 
 	// as a server, we should never receive a Version Negotiation packet
 	t.Run("Version Negotiation packet", func(t *testing.T) {
-		conn := newUDPConnLocalhost(t)
 		data := wire.ComposeVersionNegotiation(
 			protocol.ArbitraryLenConnectionID{1, 2, 3, 4},
 			protocol.ArbitraryLenConnectionID{4, 3, 2, 1},
 			[]protocol.Version{1, 2, 3},
 		)
 		testServerDroppedPacket(t,
-			conn,
 			receivedPacket{
-				remoteAddr: conn.LocalAddr(),
-				data:       data,
-				buffer:     udp.GetPacketBuffer(),
+				data:   data,
+				buffer: udp.GetPacketBuffer(),
 			},
 			0, // version negotiation packets don't have a version
 			qlog.PacketTypeVersionNegotiation,
@@ -341,65 +336,60 @@ func TestServerPacketDropping(t *testing.T) {
 }
 
 func testServerDroppedPacket(t *testing.T,
-	conn *net.UDPConn,
 	p receivedPacket,
 	expectedVersion qlog.Version,
 	expectedPacketType qlog.PacketType,
 	expectedDropReason qlog.PacketDropReason,
 ) {
-	readChan := make(chan struct{})
-	go func() {
-		defer close(readChan)
-		conn.ReadFrom(make([]byte, 1000))
-	}()
-	var eventRecorder events.Recorder
-	server := newTestServer(t, &serverOpts{eventRecorder: &eventRecorder})
+	synctest.Test(t, func(t *testing.T) {
+		var eventRecorder events.Recorder
+		server := newTestServer(t, &serverOpts{eventRecorder: &eventRecorder})
 
-	server.handlePacket(p)
+		p.remoteAddr = server.clientConn.LocalAddr()
+		server.handlePacket(p)
 
-	select {
-	case <-readChan:
-		t.Fatal("didn't expect to receive a packet")
-	case <-time.After(scaleDuration(5 * time.Millisecond)):
-	}
+		server.clientConn.SetReadDeadline(time.Now().Add(time.Second))
+		_, _, err := server.clientConn.ReadFrom(make([]byte, 1000))
+		require.ErrorIs(t, err, simnet.ErrDeadlineExceeded)
 
-	var expectedPacketNumber protocol.PacketNumber
-	if expectedPacketType != "" || expectedVersion != 0 {
-		expectedPacketNumber = protocol.InvalidPacketNumber
-	}
+		var expectedPacketNumber protocol.PacketNumber
+		if expectedPacketType != "" || expectedVersion != 0 {
+			expectedPacketNumber = protocol.InvalidPacketNumber
+		}
 
-	require.Equal(t,
-		[]qlogwriter.Event{
-			qlog.PacketDropped{
-				Header: qlog.PacketHeader{
-					PacketType:   expectedPacketType,
-					PacketNumber: expectedPacketNumber,
-					Version:      expectedVersion,
+		require.Equal(t,
+			[]qlogwriter.Event{
+				qlog.PacketDropped{
+					Header: qlog.PacketHeader{
+						PacketType:   expectedPacketType,
+						PacketNumber: expectedPacketNumber,
+						Version:      expectedVersion,
+					},
+					Raw:     qlog.RawInfo{Length: int(p.Size()), PayloadLength: qlog.OmitLength},
+					Trigger: expectedDropReason,
 				},
-				Raw:     qlog.RawInfo{Length: int(p.Size()), PayloadLength: qlog.OmitLength},
-				Trigger: expectedDropReason,
 			},
-		},
-		eventRecorder.Events(qlog.PacketDropped{}),
-	)
+			eventRecorder.Events(qlog.PacketDropped{}),
+		)
+	})
 }
 
 func TestServerVersionNegotiation(t *testing.T) {
 	t.Run("enabled", func(t *testing.T) {
-		testServerVersionNegotiation(t, true)
+		synctest.Test(t, func(t *testing.T) { testServerVersionNegotiation(t, true) })
 	})
 	t.Run("disabled", func(t *testing.T) {
-		testServerVersionNegotiation(t, false)
+		synctest.Test(t, func(t *testing.T) { testServerVersionNegotiation(t, false) })
 	})
 }
 
 func testServerVersionNegotiation(t *testing.T, enabled bool) {
-	conn := newUDPConnLocalhost(t)
 	var eventRecorder events.Recorder
 	server := newTestServer(t, &serverOpts{
 		eventRecorder:             &eventRecorder,
 		disableVersionNegotiation: !enabled,
 	})
+	conn := server.clientConn
 
 	srcConnID := protocol.ParseConnectionID([]byte{1, 2, 3, 4, 5})
 	destConnID := protocol.ParseConnectionID([]byte{1, 2, 3, 4, 5, 6})
@@ -416,64 +406,54 @@ func testServerVersionNegotiation(t *testing.T, enabled bool) {
 		make([]byte, protocol.MinUnknownVersionPacketSize),
 	)
 
-	written := make(chan []byte, 1)
-	go func() {
-		b := make([]byte, 1500)
-		n, _, _ := conn.ReadFrom(b)
-		written <- b[:n]
-	}()
 	server.handlePacket(packet)
+
+	conn.SetReadDeadline(time.Now().Add(time.Second))
+	b := make([]byte, 1500)
+	n, _, err := conn.ReadFrom(b)
 
 	switch enabled {
 	case true:
-		select {
-		case b := <-written:
-			require.True(t, wire.IsVersionNegotiationPacket(b))
-			dest, src, versions, err := wire.ParseVersionNegotiationPacket(b)
-			require.NoError(t, err)
-			require.Equal(t, protocol.ArbitraryLenConnectionID(srcConnID.Bytes()), dest)
-			require.Equal(t, protocol.ArbitraryLenConnectionID(destConnID.Bytes()), src)
-			require.NotContains(t, versions, protocol.Version(0x42))
-			require.Len(t, versions, len(server.config.Versions)+1) // one reserved version
+		require.NoError(t, err)
+		require.True(t, wire.IsVersionNegotiationPacket(b[:n]))
+		dest, src, versions, err := wire.ParseVersionNegotiationPacket(b[:n])
+		require.NoError(t, err)
+		require.Equal(t, protocol.ArbitraryLenConnectionID(srcConnID.Bytes()), dest)
+		require.Equal(t, protocol.ArbitraryLenConnectionID(destConnID.Bytes()), src)
+		require.NotContains(t, versions, protocol.Version(0x42))
+		require.Len(t, versions, len(server.config.Versions)+1) // one reserved version
 
-			require.Equal(t,
-				[]qlogwriter.Event{
-					qlog.VersionNegotiationSent{
-						Header: qlog.PacketHeaderVersionNegotiation{
-							SrcConnectionID:  src,
-							DestConnectionID: dest,
-						},
-						SupportedVersions: versions,
+		require.Equal(t,
+			[]qlogwriter.Event{
+				qlog.VersionNegotiationSent{
+					Header: qlog.PacketHeaderVersionNegotiation{
+						SrcConnectionID:  src,
+						DestConnectionID: dest,
 					},
+					SupportedVersions: versions,
 				},
-				eventRecorder.Events(qlog.VersionNegotiationSent{}),
-			)
-		case <-time.After(time.Second):
-			t.Fatal("timeout")
-		}
+			},
+			eventRecorder.Events(qlog.VersionNegotiationSent{}),
+		)
 	case false:
-		select {
-		case <-written:
-			t.Fatal("expected no version negotiation packet")
-		case <-time.After(scaleDuration(10 * time.Millisecond)):
-			require.Equal(t,
-				[]qlogwriter.Event{
-					qlog.PacketDropped{
-						Header:  qlog.PacketHeader{PacketType: qlog.PacketTypeUnknown, PacketNumber: protocol.InvalidPacketNumber, Version: 0x42},
-						Raw:     qlog.RawInfo{Length: int(packet.Size()), PayloadLength: qlog.OmitLength},
-						Trigger: qlog.PacketDropUnsupportedVersion,
-					},
+		require.ErrorIs(t, err, simnet.ErrDeadlineExceeded)
+		require.Equal(t,
+			[]qlogwriter.Event{
+				qlog.PacketDropped{
+					Header:  qlog.PacketHeader{PacketType: qlog.PacketTypeUnknown, PacketNumber: protocol.InvalidPacketNumber, Version: 0x42},
+					Raw:     qlog.RawInfo{Length: int(packet.Size()), PayloadLength: qlog.OmitLength},
+					Trigger: qlog.PacketDropUnsupportedVersion,
 				},
-				eventRecorder.Events(qlog.PacketDropped{}),
-			)
-		}
+			},
+			eventRecorder.Events(qlog.PacketDropped{}),
+		)
 	}
 }
 
 func TestServerRetry(t *testing.T) {
 	var eventRecorder events.Recorder
 	server := newTestServer(t, &serverOpts{eventRecorder: &eventRecorder, useRetry: true})
-	conn := newUDPConnLocalhost(t)
+	conn := server.clientConn
 
 	packet := getLongHeaderPacket(t, conn.LocalAddr(),
 		&wire.ExtendedHeader{
@@ -499,7 +479,7 @@ func TestServerTokenValidation(t *testing.T) {
 
 	t.Run("retry token with invalid address", func(t *testing.T) {
 		token, err := tg.NewRetryToken(
-			&net.UDPAddr{IP: net.IPv4(192, 168, 0, 1).To4(), Port: 1337},
+			&net.UDPAddr{IP: net.IPv4(192, 168, 0, 1), Port: 1337},
 			protocol.ConnectionID{},
 			protocol.ConnectionID{},
 			protocol.Version1,
@@ -512,41 +492,43 @@ func TestServerTokenValidation(t *testing.T) {
 			tokenGeneratorKey: tokenGeneratorKey,
 		})
 
-		testServerTokenValidation(t, server, &eventRecorder, newUDPConnLocalhost(t), token, false, true, false)
+		testServerTokenValidation(t, server, &eventRecorder, token, false, true, false)
 	})
 
 	t.Run("expired retry token", func(t *testing.T) {
-		conn := newUDPConnLocalhost(t)
-		var eventRecorder events.Recorder
-		server := newTestServer(t, &serverOpts{
-			useRetry:          true,
-			eventRecorder:     &eventRecorder,
-			config:            &Config{HandshakeIdleTimeout: time.Millisecond / 2},
-			tokenGeneratorKey: tokenGeneratorKey,
-		})
+		synctest.Test(t, func(t *testing.T) {
+			var eventRecorder events.Recorder
+			server := newTestServer(t, &serverOpts{
+				useRetry:          true,
+				eventRecorder:     &eventRecorder,
+				config:            &Config{HandshakeIdleTimeout: time.Second},
+				tokenGeneratorKey: tokenGeneratorKey,
+			})
 
-		token, err := tg.NewRetryToken(conn.LocalAddr(), protocol.ConnectionID{}, protocol.ConnectionID{}, protocol.Version1)
-		require.NoError(t, err)
-		// the maximum retry token age is equivalent to the handshake timeout
-		time.Sleep(time.Millisecond) // make sure the token is expired
-		testServerTokenValidation(t, server, &eventRecorder, conn, token, false, true, false)
+			token, err := tg.NewRetryToken(server.clientConn.LocalAddr(), protocol.ConnectionID{}, protocol.ConnectionID{}, protocol.Version1)
+			require.NoError(t, err)
+			// the maximum retry token age is equivalent to the handshake timeout
+			time.Sleep(2*time.Second + time.Nanosecond) // make sure the token is expired
+			testServerTokenValidation(t, server, &eventRecorder, token, false, true, false)
+		})
 	})
 
 	// if the packet is corrupted, it will just be dropped (no INVALID_TOKEN nor Retry is sent)
 	t.Run("corrupted packet", func(t *testing.T) {
-		var eventRecorder events.Recorder
-		server := newTestServer(t, &serverOpts{
-			useRetry:          true,
-			eventRecorder:     &eventRecorder,
-			config:            &Config{HandshakeIdleTimeout: time.Millisecond / 2},
-			tokenGeneratorKey: tokenGeneratorKey,
-		})
+		synctest.Test(t, func(t *testing.T) {
+			var eventRecorder events.Recorder
+			server := newTestServer(t, &serverOpts{
+				useRetry:          true,
+				eventRecorder:     &eventRecorder,
+				config:            &Config{HandshakeIdleTimeout: time.Second},
+				tokenGeneratorKey: tokenGeneratorKey,
+			})
 
-		conn := newUDPConnLocalhost(t)
-		token, err := tg.NewRetryToken(conn.LocalAddr(), protocol.ConnectionID{}, protocol.ConnectionID{}, protocol.Version1)
-		require.NoError(t, err)
-		time.Sleep(time.Millisecond) // make sure the token is expired
-		testServerTokenValidation(t, server, &eventRecorder, conn, token, true, false, true)
+			token, err := tg.NewRetryToken(server.clientConn.LocalAddr(), protocol.ConnectionID{}, protocol.ConnectionID{}, protocol.Version1)
+			require.NoError(t, err)
+			time.Sleep(2*time.Second + time.Nanosecond) // make sure the token is expired
+			testServerTokenValidation(t, server, &eventRecorder, token, true, false, true)
+		})
 	})
 
 	t.Run("invalid non-retry token", func(t *testing.T) {
@@ -557,30 +539,29 @@ func TestServerTokenValidation(t *testing.T) {
 			tokenGeneratorKey: tokenGeneratorKey2, // use a different key
 			useRetry:          true,
 			eventRecorder:     &eventRecorder,
-			maxTokenAge:       time.Millisecond,
+			maxTokenAge:       time.Hour,
 		})
 
-		conn := newUDPConnLocalhost(t)
-		token, err := tg.NewToken(conn.LocalAddr(), 10*time.Millisecond, protocol.Version1)
+		token, err := tg.NewToken(server.clientConn.LocalAddr(), 10*time.Millisecond, protocol.Version1)
 		require.NoError(t, err)
-		time.Sleep(3 * time.Millisecond) // make sure the token is expired
-		testServerTokenValidation(t, server, &eventRecorder, conn, token, false, false, true)
+		testServerTokenValidation(t, server, &eventRecorder, token, false, false, true)
 	})
 
 	t.Run("expired non-retry token", func(t *testing.T) {
-		var eventRecorder events.Recorder
-		server := newTestServer(t, &serverOpts{
-			tokenGeneratorKey: tokenGeneratorKey,
-			useRetry:          true,
-			eventRecorder:     &eventRecorder,
-			maxTokenAge:       time.Millisecond,
-		})
+		synctest.Test(t, func(t *testing.T) {
+			var eventRecorder events.Recorder
+			server := newTestServer(t, &serverOpts{
+				tokenGeneratorKey: tokenGeneratorKey,
+				useRetry:          true,
+				eventRecorder:     &eventRecorder,
+				maxTokenAge:       time.Second,
+			})
 
-		conn := newUDPConnLocalhost(t)
-		token, err := tg.NewToken(conn.LocalAddr(), 100*time.Millisecond, protocol.Version1)
-		require.NoError(t, err)
-		time.Sleep(3 * time.Millisecond) // make sure the token is expired
-		testServerTokenValidation(t, server, &eventRecorder, conn, token, false, false, true)
+			token, err := tg.NewToken(server.clientConn.LocalAddr(), 100*time.Millisecond, protocol.Version1)
+			require.NoError(t, err)
+			time.Sleep(time.Second + time.Nanosecond) // make sure the token is expired
+			testServerTokenValidation(t, server, &eventRecorder, token, false, false, true)
+		})
 	})
 
 	t.Run("non-retry token from a different QUIC version", func(t *testing.T) {
@@ -592,10 +573,9 @@ func TestServerTokenValidation(t *testing.T) {
 			maxTokenAge:       time.Hour,
 		})
 
-		conn := newUDPConnLocalhost(t)
-		token, err := tg.NewToken(conn.LocalAddr(), 100*time.Millisecond, protocol.Version2)
+		token, err := tg.NewToken(server.clientConn.LocalAddr(), 100*time.Millisecond, protocol.Version2)
 		require.NoError(t, err)
-		testServerTokenValidation(t, server, &eventRecorder, conn, token, false, false, true)
+		testServerTokenValidation(t, server, &eventRecorder, token, false, false, true)
 	})
 }
 
@@ -603,7 +583,6 @@ func testServerTokenValidation(
 	t *testing.T,
 	server *testServer,
 	eventRecorder *events.Recorder,
-	conn *net.UDPConn,
 	token []byte,
 	corruptedPacket bool,
 	expectInvalidTokenConnectionClose bool,
@@ -618,7 +597,7 @@ func testServerTokenValidation(
 		Version:          protocol.Version1,
 	}
 	packet := getLongHeaderPacketEncrypted(t,
-		conn.LocalAddr(),
+		server.clientConn.LocalAddr(),
 		&wire.ExtendedHeader{Header: hdr, PacketNumberLen: protocol.PacketNumberLen4},
 		make([]byte, protocol.MinInitialPacketSize),
 	)
@@ -626,11 +605,7 @@ func testServerTokenValidation(
 		packet.data[len(packet.data)-10] ^= 0xff // corrupt the packet
 		server.handlePacket(packet)
 
-		require.Eventually(t,
-			func() bool { return len(eventRecorder.Events(qlog.PacketDropped{})) > 0 },
-			time.Second,
-			10*time.Millisecond,
-		)
+		synctest.Wait()
 		require.Equal(t,
 			[]qlogwriter.Event{
 				qlog.PacketDropped{
@@ -651,10 +626,10 @@ func testServerTokenValidation(
 	server.handlePacket(packet)
 
 	if expectInvalidTokenConnectionClose {
-		checkConnectionClose(t, conn, eventRecorder, hdr.DestConnectionID, hdr.SrcConnectionID, qerr.InvalidToken)
+		checkConnectionClose(t, server.clientConn, eventRecorder, hdr.DestConnectionID, hdr.SrcConnectionID, qerr.InvalidToken)
 	}
 	if expectRetry {
-		checkRetry(t, conn, eventRecorder, hdr.SrcConnectionID)
+		checkRetry(t, server.clientConn, eventRecorder, hdr.SrcConnectionID)
 	}
 }
 
@@ -722,10 +697,10 @@ func (r *connConstructorRecorder) NewConn(
 
 func TestServerCreateConnection(t *testing.T) {
 	t.Run("without retry", func(t *testing.T) {
-		testServerCreateConnection(t, false)
+		synctest.Test(t, func(t *testing.T) { testServerCreateConnection(t, false) })
 	})
 	t.Run("with retry", func(t *testing.T) {
-		testServerCreateConnection(t, true)
+		synctest.Test(t, func(t *testing.T) { testServerCreateConnection(t, true) })
 	})
 }
 
@@ -748,7 +723,7 @@ func testServerCreateConnection(t *testing.T, useRetry bool) {
 	})
 	server.newConn = recorder.NewConn
 
-	conn := newUDPConnLocalhost(t)
+	conn := server.clientConn
 	var token []byte
 	if useRetry {
 		var err error
@@ -775,21 +750,9 @@ func testServerCreateConnection(t *testing.T, useRetry bool) {
 	)
 
 	server.handlePacket(packet)
+	require.Equal(t, packet, <-handledPackets)
 
-	select {
-	case p := <-handledPackets:
-		require.Equal(t, packet, p)
-	case <-time.After(time.Second):
-		t.Fatal("timeout")
-	}
-
-	var args connConstructorArgs
-	select {
-	case args = <-recorder.Args():
-	case <-time.After(time.Second):
-		t.Fatal("timeout")
-	}
-
+	args := <-recorder.Args()
 	assert.Equal(t, protocol.ParseConnectionID([]byte{5, 4, 3, 2, 1}), args.destConnID)
 	assert.NotEqual(t, args.origDestConnID, args.srcConnID)
 	if useRetry {
@@ -802,94 +765,80 @@ func testServerCreateConnection(t *testing.T, useRetry bool) {
 	}
 
 	for range 3 {
-		select {
-		case <-done:
-		case <-time.After(time.Second):
-			t.Fatal("timeout")
-		}
+		<-done
 	}
 }
 
 func TestServerClose(t *testing.T) {
-	var hooks []*connTestHooks
-	const numConns = 3
-	done := make(chan struct{}, numConns)
-	for range numConns {
-		hooks = append(hooks, &connTestHooks{
-			closeWithTransportError: func(TransportErrorCode) { done <- struct{}{} },
-		})
-	}
-	recorder := newConnConstructorRecorder(hooks...)
-	server := newTestServer(t, &serverOpts{newConn: recorder.NewConn})
-
-	for range numConns {
-		b := make([]byte, 10)
-		rand.Read(b)
-		connID := protocol.ParseConnectionID(b)
-		server.handlePacket(getValidInitialPacket(t,
-			&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42},
-			randConnID(6),
-			connID,
-		))
-		select {
-		case <-recorder.Args():
-		case <-time.After(time.Second):
-			t.Fatal("timeout")
+	synctest.Test(t, func(t *testing.T) {
+		var hooks []*connTestHooks
+		const numConns = 3
+		done := make(chan struct{}, numConns)
+		for range numConns {
+			hooks = append(hooks, &connTestHooks{
+				closeWithTransportError: func(TransportErrorCode) { done <- struct{}{} },
+			})
 		}
-	}
+		recorder := newConnConstructorRecorder(hooks...)
+		server := newTestServer(t, &serverOpts{newConn: recorder.NewConn})
 
-	server.Close()
-	// closing closes all handshaking connections with CONNECTION_REFUSED
-	for range numConns {
-		select {
-		case <-done:
-		case <-time.After(time.Second):
-			t.Fatal("timeout")
+		for range numConns {
+			b := make([]byte, 10)
+			rand.Read(b)
+			connID := protocol.ParseConnectionID(b)
+			server.handlePacket(getValidInitialPacket(t,
+				&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42},
+				randConnID(6),
+				connID,
+			))
+			<-recorder.Args()
 		}
-	}
 
-	// Accept returns ErrServerClosed after closing
-	for range 5 {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_, err := server.Accept(ctx)
-		require.ErrorIs(t, err, ErrServerClosed)
-		require.ErrorIs(t, err, net.ErrClosed)
-	}
+		server.Close()
+		// closing closes all handshaking connections with CONNECTION_REFUSED
+		for range numConns {
+			<-done
+		}
+
+		// Accept returns ErrServerClosed after closing
+		for range 5 {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			_, err := server.Accept(ctx)
+			require.ErrorIs(t, err, ErrServerClosed)
+			require.ErrorIs(t, err, net.ErrClosed)
+		}
+	})
 }
 
 func TestServerGetConfigForClientAccept(t *testing.T) {
-	recorder := newConnConstructorRecorder(&connTestHooks{})
-	server := newTestServer(t, &serverOpts{
-		config: &Config{
-			Versions: []Version{protocol.Version1},
-			GetConfigForClient: func(*ClientInfo) (*Config, error) {
-				return &Config{MaxIncomingStreams: 1234}, nil
+	synctest.Test(t, func(t *testing.T) {
+		recorder := newConnConstructorRecorder(&connTestHooks{})
+		server := newTestServer(t, &serverOpts{
+			config: &Config{
+				Versions: []Version{protocol.Version1},
+				GetConfigForClient: func(*ClientInfo) (*Config, error) {
+					return &Config{MaxIncomingStreams: 1234}, nil
+				},
 			},
-		},
-		newConn: recorder.NewConn,
-	})
+			newConn: recorder.NewConn,
+		})
 
-	conn := newUDPConnLocalhost(t)
-	packet := getValidInitialPacket(t,
-		conn.LocalAddr(),
-		protocol.ParseConnectionID([]byte{5, 4, 3, 2, 1}),
-		protocol.ParseConnectionID([]byte{1, 2, 3, 4, 5, 6, 7, 8}),
-	)
+		conn := server.clientConn
+		packet := getValidInitialPacket(t,
+			conn.LocalAddr(),
+			protocol.ParseConnectionID([]byte{5, 4, 3, 2, 1}),
+			protocol.ParseConnectionID([]byte{1, 2, 3, 4, 5, 6, 7, 8}),
+		)
 
-	server.handlePacket(packet)
+		server.handlePacket(packet)
 
-	var args connConstructorArgs
-	select {
-	case args = <-recorder.Args():
+		args := <-recorder.Args()
 		require.EqualValues(t, 1234, args.config.MaxIncomingStreams)
 		require.Equal(t, []Version{protocol.Version1}, args.config.Versions)
-	case <-time.After(time.Second):
-		t.Fatal("timeout")
-	}
-
-	assert.Equal(t, protocol.ParseConnectionID([]byte{5, 4, 3, 2, 1}), args.destConnID)
-	assert.NotEqual(t, args.origDestConnID, args.srcConnID)
+		assert.Equal(t, protocol.ParseConnectionID([]byte{5, 4, 3, 2, 1}), args.destConnID)
+		assert.NotEqual(t, args.origDestConnID, args.srcConnID)
+	})
 }
 
 func TestServerGetConfigForClientReject(t *testing.T) {
@@ -903,7 +852,7 @@ func TestServerGetConfigForClientReject(t *testing.T) {
 		},
 	})
 
-	conn := newUDPConnLocalhost(t)
+	conn := server.clientConn
 	srcConnID := randConnID(6)
 	destConnID := randConnID(8)
 	server.handlePacket(getValidInitialPacket(t, conn.LocalAddr(), srcConnID, destConnID))
@@ -912,77 +861,66 @@ func TestServerGetConfigForClientReject(t *testing.T) {
 }
 
 func TestServerReceiveQueue(t *testing.T) {
-	var eventRecorder events.Recorder
-	acceptConn := make(chan struct{})
-	defer close(acceptConn)
-	newConnChan := make(chan struct{}, protocol.MaxServerUnprocessedPackets+2)
-	server := newTestServer(t, &serverOpts{
-		eventRecorder: &eventRecorder,
-		newConn: func(
-			_ context.Context,
-			_ context.CancelCauseFunc,
-			_ sendConn,
-			_ connRunner,
-			_ protocol.ConnectionID,
-			_ protocol.ConnectionID,
-			_ protocol.ConnectionID,
-			_ protocol.ConnectionID,
-			_ protocol.ConnectionID,
-			_ ConnectionIDGenerator,
-			_ *statelessResetter,
-			_ *Config,
-			_ *tls.Config,
-			_ *handshake.TokenGenerator,
-			_ bool,
-			_ time.Duration,
-			_ qlogwriter.Trace,
-			_ utils.Logger,
-			_ protocol.Version,
-		) *wrappedConn {
-			newConnChan <- struct{}{}
-			<-acceptConn
-			return &wrappedConn{testHooks: &connTestHooks{handlePacket: func(receivedPacket) {}}}
-		},
-	})
-
-	conn := newUDPConnLocalhost(t)
-	for i := range protocol.MaxServerUnprocessedPackets + 1 {
-		server.handlePacket(getValidInitialPacket(t, conn.LocalAddr(), randConnID(6), randConnID(8)))
-		// newConn blocks on the acceptConn channel, so this blocks the server's run loop
-		if i == 0 {
-			select {
-			case <-newConnChan:
-			case <-time.After(time.Second):
-				t.Fatal("timeout")
-			}
-		}
-	}
-
-	p := getValidInitialPacket(t, conn.LocalAddr(), randConnID(6), randConnID(8))
-	server.handlePacket(p)
-
-	require.Eventually(t,
-		func() bool { return len(eventRecorder.Events(qlog.PacketDropped{})) > 0 },
-		time.Second,
-		10*time.Millisecond,
-	)
-	require.Equal(t,
-		[]qlogwriter.Event{
-			qlog.PacketDropped{
-				Raw:     qlog.RawInfo{Length: int(p.Size()), PayloadLength: qlog.OmitLength},
-				Trigger: qlog.PacketDropDOSPrevention,
+	synctest.Test(t, func(t *testing.T) {
+		var eventRecorder events.Recorder
+		acceptConn := make(chan struct{})
+		defer close(acceptConn)
+		server := newTestServer(t, &serverOpts{
+			eventRecorder: &eventRecorder,
+			newConn: func(
+				_ context.Context,
+				_ context.CancelCauseFunc,
+				_ sendConn,
+				_ connRunner,
+				_ protocol.ConnectionID,
+				_ protocol.ConnectionID,
+				_ protocol.ConnectionID,
+				_ protocol.ConnectionID,
+				_ protocol.ConnectionID,
+				_ ConnectionIDGenerator,
+				_ *statelessResetter,
+				_ *Config,
+				_ *tls.Config,
+				_ *handshake.TokenGenerator,
+				_ bool,
+				_ time.Duration,
+				_ qlogwriter.Trace,
+				_ utils.Logger,
+				_ protocol.Version,
+			) *wrappedConn {
+				<-acceptConn
+				return &wrappedConn{testHooks: &connTestHooks{handlePacket: func(receivedPacket) {}}}
 			},
-		},
-		eventRecorder.Events(qlog.PacketDropped{}),
-	)
+		})
+
+		conn := server.clientConn
+		for range protocol.MaxServerUnprocessedPackets + 1 {
+			server.handlePacket(getValidInitialPacket(t, conn.LocalAddr(), randConnID(6), randConnID(8)))
+			// newConn blocks on the acceptConn channel, so this blocks the server's run loop
+			synctest.Wait()
+		}
+
+		p := getValidInitialPacket(t, conn.LocalAddr(), randConnID(6), randConnID(8))
+		server.handlePacket(p)
+
+		require.Equal(t,
+			[]qlogwriter.Event{
+				qlog.PacketDropped{
+					Raw:     qlog.RawInfo{Length: int(p.Size()), PayloadLength: qlog.OmitLength},
+					Trigger: qlog.PacketDropDOSPrevention,
+				},
+			},
+			eventRecorder.Events(qlog.PacketDropped{}),
+		)
+	})
 }
 
 func TestServerAccept(t *testing.T) {
 	t.Run("without accept early", func(t *testing.T) {
-		testServerAccept(t, false)
+		synctest.Test(t, func(t *testing.T) { testServerAccept(t, false) })
 	})
 	t.Run("with accept early", func(t *testing.T) {
-		testServerAccept(t, true)
+		synctest.Test(t, func(t *testing.T) { testServerAccept(t, true) })
 	})
 }
 
@@ -1022,142 +960,144 @@ func testServerAccept(t *testing.T, acceptEarly bool) {
 	select {
 	case <-accepted:
 		t.Fatal("server accepted the connection too early")
-	case <-time.After(scaleDuration(5 * time.Millisecond)):
+	case <-time.After(time.Second):
 	}
 	// now complete the handshake
 	close(ready)
-
-	select {
-	case err := <-accepted:
-		require.NoError(t, err)
-	case <-time.After(time.Second):
-		t.Fatal("timeout")
-	}
+	require.NoError(t, <-accepted)
 }
 
 func TestServerAcceptHandshakeFailure(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	recorder := newConnConstructorRecorder(&connTestHooks{
-		context:           func() context.Context { return ctx },
-		handshakeComplete: func() <-chan struct{} { return make(chan struct{}) },
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		recorder := newConnConstructorRecorder(&connTestHooks{
+			context:           func() context.Context { return ctx },
+			handshakeComplete: func() <-chan struct{} { return make(chan struct{}) },
+		})
+		server := newTestServer(t, &serverOpts{newConn: recorder.NewConn})
+
+		// establish a new connection, which then starts handshaking
+		server.handlePacket(getValidInitialPacket(t,
+			&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42},
+			randConnID(6),
+			randConnID(8),
+		))
+
+		accepted := make(chan error, 1)
+		go func() {
+			_, err := server.Accept(context.Background())
+			accepted <- err
+		}()
+
+		cancel()
+		select {
+		case <-accepted:
+			t.Fatal("server should not have accepted the connection")
+		case <-time.After(time.Second):
+		}
 	})
-	server := newTestServer(t, &serverOpts{newConn: recorder.NewConn})
-
-	// establish a new connection, which then starts handshaking
-	server.handlePacket(getValidInitialPacket(t,
-		&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42},
-		randConnID(6),
-		randConnID(8),
-	))
-
-	accepted := make(chan error, 1)
-	go func() {
-		_, err := server.Accept(context.Background())
-		accepted <- err
-	}()
-
-	cancel()
-	select {
-	case <-accepted:
-		t.Fatal("server should not have accepted the connection")
-	case <-time.After(scaleDuration(5 * time.Millisecond)):
-	}
 }
 
 func TestServerAcceptQueue(t *testing.T) {
-	var conns []*connTestHooks
-	rejectedCloseError := make(chan TransportErrorCode, 1)
-	for i := range protocol.MaxAcceptQueueSize + 2 {
-		conn := &connTestHooks{
-			handshakeComplete: func() <-chan struct{} {
-				c := make(chan struct{})
-				close(c)
-				return c
-			},
+	synctest.Test(t, func(t *testing.T) {
+		var conns []*connTestHooks
+		rejectedCloseError := make(chan TransportErrorCode, 1)
+		for i := range protocol.MaxAcceptQueueSize + 2 {
+			conn := &connTestHooks{
+				handshakeComplete: func() <-chan struct{} {
+					c := make(chan struct{})
+					close(c)
+					return c
+				},
+			}
+			conns = append(conns, conn)
+			if i == protocol.MaxAcceptQueueSize {
+				conn.closeWithTransportError = func(code TransportErrorCode) { rejectedCloseError <- code }
+				continue
+			}
 		}
-		conns = append(conns, conn)
-		if i == protocol.MaxAcceptQueueSize {
-			conn.closeWithTransportError = func(code TransportErrorCode) { rejectedCloseError <- code }
-			continue
-		}
-	}
-	recorder := newConnConstructorRecorder(conns...)
-	server := newTestServer(t, &serverOpts{newConn: recorder.NewConn})
+		recorder := newConnConstructorRecorder(conns...)
+		server := newTestServer(t, &serverOpts{newConn: recorder.NewConn})
 
-	for range protocol.MaxAcceptQueueSize {
-		b := make([]byte, 16)
-		rand.Read(b)
-		connID := protocol.ParseConnectionID(b)
-		server.handlePacket(
-			getValidInitialPacket(t, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42}, randConnID(6), connID),
-		)
-		select {
-		case args := <-recorder.Args():
+		for range protocol.MaxAcceptQueueSize {
+			b := make([]byte, 16)
+			rand.Read(b)
+			connID := protocol.ParseConnectionID(b)
+			server.handlePacket(
+				getValidInitialPacket(t, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42}, randConnID(6), connID),
+			)
+			args := <-recorder.Args()
 			require.Equal(t, connID, args.origDestConnID)
-		case <-time.After(time.Second):
-			t.Fatal("timeout")
 		}
-	}
-	// wait for the connection to be enqueued
-	time.Sleep(scaleDuration(10 * time.Millisecond))
+		// wait for the connection to be enqueued
+		synctest.Wait()
 
-	server.handlePacket(
-		getValidInitialPacket(t, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42}, randConnID(6), randConnID(8)),
-	)
-	select {
-	case <-recorder.Args():
-	case <-time.After(time.Second):
-		t.Fatal("timeout")
-	}
-	select {
-	case code := <-rejectedCloseError:
-		require.Equal(t, ConnectionRefused, code)
-	case <-time.After(time.Second):
-		t.Fatal("timeout")
-	}
+		server.handlePacket(
+			getValidInitialPacket(t, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42}, randConnID(6), randConnID(8)),
+		)
+		<-recorder.Args()
+		require.Equal(t, ConnectionRefused, <-rejectedCloseError)
 
-	// accept one connection, freeing up one slot in the accept queue
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	_, err := server.Accept(ctx)
-	require.NoError(t, err)
+		// accept one connection, freeing up one slot in the accept queue
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, err := server.Accept(ctx)
+		require.NoError(t, err)
 
-	// it's now possible to enqueue a new connection
-	server.handlePacket(
-		getValidInitialPacket(t,
-			&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42},
-			randConnID(6),
-			protocol.ParseConnectionID([]byte{8, 7, 6, 5, 4, 3, 2, 1}),
-		),
-	)
-	select {
-	case args := <-recorder.Args():
+		// it's now possible to enqueue a new connection
+		server.handlePacket(
+			getValidInitialPacket(t,
+				&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42},
+				randConnID(6),
+				protocol.ParseConnectionID([]byte{8, 7, 6, 5, 4, 3, 2, 1}),
+			),
+		)
+		args := <-recorder.Args()
 		require.Equal(t, protocol.ParseConnectionID([]byte{8, 7, 6, 5, 4, 3, 2, 1}), args.origDestConnID)
-	case <-time.After(time.Second):
-		t.Fatal("timeout")
-	}
+	})
 }
 
 func TestServer0RTTReordering(t *testing.T) {
-	var eventRecorder events.Recorder
-	packets := make(chan receivedPacket, max0RTTQueueLen+1)
-	done := make(chan struct{})
-	recorder := newConnConstructorRecorder(&connTestHooks{
-		handlePacket:   func(p receivedPacket) { packets <- p },
-		earlyConnReady: func() <-chan struct{} { return make(chan struct{}) },
-		run:            func() error { close(done); return nil },
-	})
-	server := newTestServer(t, &serverOpts{
-		acceptEarly:   true,
-		eventRecorder: &eventRecorder,
-		newConn:       recorder.NewConn,
-	})
+	synctest.Test(t, func(t *testing.T) {
+		var eventRecorder events.Recorder
+		packets := make(chan receivedPacket, max0RTTQueueLen+1)
+		done := make(chan struct{})
+		recorder := newConnConstructorRecorder(&connTestHooks{
+			handlePacket:   func(p receivedPacket) { packets <- p },
+			earlyConnReady: func() <-chan struct{} { return make(chan struct{}) },
+			run:            func() error { close(done); return nil },
+		})
+		server := newTestServer(t, &serverOpts{
+			acceptEarly:   true,
+			eventRecorder: &eventRecorder,
+			newConn:       recorder.NewConn,
+		})
 
-	connID := protocol.ParseConnectionID([]byte{1, 2, 3, 4, 5, 6, 7, 8})
+		connID := protocol.ParseConnectionID([]byte{1, 2, 3, 4, 5, 6, 7, 8})
 
-	var zeroRTTPackets []receivedPacket
+		var zeroRTTPackets []receivedPacket
 
-	for range max0RTTQueueLen {
+		for range max0RTTQueueLen {
+			p := getLongHeaderPacket(t,
+				&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42},
+				&wire.ExtendedHeader{
+					Header: wire.Header{
+						Type:             protocol.PacketType0RTT,
+						SrcConnectionID:  protocol.ParseConnectionID([]byte{5, 4, 3, 2, 1}),
+						DestConnectionID: connID,
+						Length:           100,
+						Version:          protocol.Version1,
+					},
+					PacketNumberLen: protocol.PacketNumberLen4,
+				},
+				make([]byte, 100),
+			)
+			server.handlePacket(p)
+			zeroRTTPackets = append(zeroRTTPackets, p)
+			time.Sleep(time.Millisecond) // give every packet a different receive time
+		}
+
+		// send one more packet, this one should be dropped
 		p := getLongHeaderPacket(t,
 			&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42},
 			&wire.ExtendedHeader{
@@ -1173,68 +1113,37 @@ func TestServer0RTTReordering(t *testing.T) {
 			make([]byte, 100),
 		)
 		server.handlePacket(p)
-		zeroRTTPackets = append(zeroRTTPackets, p)
-	}
 
-	// send one more packet, this one should be dropped
-	p := getLongHeaderPacket(t,
-		&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42},
-		&wire.ExtendedHeader{
-			Header: wire.Header{
-				Type:             protocol.PacketType0RTT,
-				SrcConnectionID:  protocol.ParseConnectionID([]byte{5, 4, 3, 2, 1}),
-				DestConnectionID: connID,
-				Length:           100,
-				Version:          protocol.Version1,
-			},
-			PacketNumberLen: protocol.PacketNumberLen4,
-		},
-		make([]byte, 100),
-	)
-	server.handlePacket(p)
-
-	require.Eventually(t,
-		func() bool { return len(eventRecorder.Events(qlog.PacketDropped{})) > 0 },
-		time.Second,
-		10*time.Millisecond,
-	)
-	require.Equal(t,
-		[]qlogwriter.Event{
-			qlog.PacketDropped{
-				Header: qlog.PacketHeader{
-					PacketType:   qlog.PacketType0RTT,
-					PacketNumber: protocol.InvalidPacketNumber,
-					Version:      protocol.Version1,
+		synctest.Wait()
+		require.Equal(t,
+			[]qlogwriter.Event{
+				qlog.PacketDropped{
+					Header: qlog.PacketHeader{
+						PacketType:   qlog.PacketType0RTT,
+						PacketNumber: protocol.InvalidPacketNumber,
+						Version:      protocol.Version1,
+					},
+					Raw:     qlog.RawInfo{Length: int(p.Size()), PayloadLength: qlog.OmitLength},
+					Trigger: qlog.PacketDropDOSPrevention,
 				},
-				Raw:     qlog.RawInfo{Length: int(p.Size()), PayloadLength: qlog.OmitLength},
-				Trigger: qlog.PacketDropDOSPrevention,
 			},
-		},
-		eventRecorder.Events(qlog.PacketDropped{}),
-	)
+			eventRecorder.Events(qlog.PacketDropped{}),
+		)
 
-	// now receive the Initial
-	initial := getValidInitialPacket(t, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42}, randConnID(5), connID)
-	server.handlePacket(initial)
+		// now receive the Initial
+		initial := getValidInitialPacket(t, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42}, randConnID(5), connID)
+		server.handlePacket(initial)
 
-	for i := range max0RTTQueueLen + 1 {
-		select {
-		case p := <-packets:
+		for i := range max0RTTQueueLen + 1 {
+			p := <-packets
 			if i == 0 {
 				require.Equal(t, initial.data, p.data)
 			} else {
 				require.Equal(t, zeroRTTPackets[i-1], p)
 			}
-		case <-time.After(time.Second):
-			t.Fatal("timeout")
 		}
-	}
-
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("timeout")
-	}
+		<-done
+	})
 }
 
 func TestServer0RTTPacketQueueCapacities(t *testing.T) {
@@ -1244,106 +1153,141 @@ func TestServer0RTTPacketQueueCapacities(t *testing.T) {
 }
 
 func TestServer0RTTQueueing(t *testing.T) {
-	var eventRecorder events.Recorder
-	server := newTestServer(t, &serverOpts{
-		acceptEarly:   true,
-		eventRecorder: &eventRecorder,
-	})
+	synctest.Test(t, func(t *testing.T) {
+		var eventRecorder events.Recorder
+		server := newTestServer(t, &serverOpts{
+			acceptEarly:   true,
+			eventRecorder: &eventRecorder,
+		})
 
-	firstRcvTime := monotime.Now()
-	otherRcvTime := firstRcvTime.Add(max0RTTQueueingDuration / 2)
-	var sizes []protocol.ByteCount
-	for i := range max0RTTQueues {
-		b := make([]byte, 16)
-		rand.Read(b)
-		connID := protocol.ParseConnectionID(b)
-		size := protocol.ByteCount(500 + i)
+		firstRcvTime := monotime.Now()
+		otherRcvTime := firstRcvTime.Add(max0RTTQueueingDuration / 2)
+		var sizes []protocol.ByteCount
+		for i := range max0RTTQueues {
+			b := make([]byte, 16)
+			rand.Read(b)
+			connID := protocol.ParseConnectionID(b)
+			size := protocol.ByteCount(500 + i)
+			p := getLongHeaderPacket(t,
+				&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42},
+				&wire.ExtendedHeader{
+					Header: wire.Header{
+						Type:             protocol.PacketType0RTT,
+						SrcConnectionID:  protocol.ParseConnectionID([]byte{5, 4, 3, 2, 1}),
+						DestConnectionID: connID,
+						Length:           size,
+						Version:          protocol.Version1,
+					},
+					PacketNumberLen: protocol.PacketNumberLen4,
+				},
+				make([]byte, size),
+			)
+			if i == 0 {
+				p.rcvTime = firstRcvTime
+			} else {
+				p.rcvTime = otherRcvTime
+			}
+			sizes = append(sizes, p.Size())
+			server.handlePacket(p)
+		}
+
+		// maximum number of 0-RTT queues is reached, further packets are dropped
 		p := getLongHeaderPacket(t,
 			&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42},
 			&wire.ExtendedHeader{
 				Header: wire.Header{
 					Type:             protocol.PacketType0RTT,
 					SrcConnectionID:  protocol.ParseConnectionID([]byte{5, 4, 3, 2, 1}),
-					DestConnectionID: connID,
-					Length:           size,
+					DestConnectionID: protocol.ParseConnectionID([]byte{1, 2, 3, 4, 5, 6, 7, 8}),
+					Length:           123,
 					Version:          protocol.Version1,
 				},
 				PacketNumberLen: protocol.PacketNumberLen4,
 			},
-			make([]byte, size),
+			make([]byte, 123),
 		)
-		if i == 0 {
-			p.rcvTime = firstRcvTime
-		} else {
-			p.rcvTime = otherRcvTime
-		}
-		sizes = append(sizes, p.Size())
 		server.handlePacket(p)
-	}
-
-	// maximum number of 0-RTT queues is reached, further packets are dropped
-	p := getLongHeaderPacket(t,
-		&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42},
-		&wire.ExtendedHeader{
-			Header: wire.Header{
-				Type:             protocol.PacketType0RTT,
-				SrcConnectionID:  protocol.ParseConnectionID([]byte{5, 4, 3, 2, 1}),
-				DestConnectionID: protocol.ParseConnectionID([]byte{1, 2, 3, 4, 5, 6, 7, 8}),
-				Length:           123,
-				Version:          protocol.Version1,
-			},
-			PacketNumberLen: protocol.PacketNumberLen4,
-		},
-		make([]byte, 123),
-	)
-	server.handlePacket(p)
-	require.Eventually(t,
-		func() bool { return len(eventRecorder.Events(qlog.PacketDropped{})) > 0 },
-		time.Second,
-		10*time.Millisecond,
-	)
-	require.Equal(t,
-		[]qlogwriter.Event{
-			qlog.PacketDropped{
-				Header: qlog.PacketHeader{
-					PacketType:   qlog.PacketType0RTT,
-					PacketNumber: protocol.InvalidPacketNumber,
-					Version:      protocol.Version1,
+		synctest.Wait()
+		require.Equal(t,
+			[]qlogwriter.Event{
+				qlog.PacketDropped{
+					Header: qlog.PacketHeader{
+						PacketType:   qlog.PacketType0RTT,
+						PacketNumber: protocol.InvalidPacketNumber,
+						Version:      protocol.Version1,
+					},
+					Raw:     qlog.RawInfo{Length: int(p.Size()), PayloadLength: qlog.OmitLength},
+					Trigger: qlog.PacketDropDOSPrevention,
 				},
-				Raw:     qlog.RawInfo{Length: int(p.Size()), PayloadLength: qlog.OmitLength},
-				Trigger: qlog.PacketDropDOSPrevention,
 			},
-		},
-		eventRecorder.Events(qlog.PacketDropped{}),
-	)
-	eventRecorder.Clear()
+			eventRecorder.Events(qlog.PacketDropped{}),
+		)
+		eventRecorder.Clear()
 
-	// There's no cleanup Go routine.
-	// Cleanup is triggered when new packets are received.
-	// 1. Receive one handshake packet, which triggers the cleanup of the first 0-RTT queue
-	triggerPacket := getLongHeaderPacket(t,
-		&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42},
-		&wire.ExtendedHeader{
-			Header: wire.Header{
-				Type:             protocol.PacketTypeHandshake,
-				SrcConnectionID:  protocol.ParseConnectionID([]byte{5, 4, 3, 2, 1}),
-				DestConnectionID: protocol.ParseConnectionID([]byte{8, 7, 6, 5, 4, 3, 2, 1}),
-				Length:           123,
-				Version:          protocol.Version1,
+		// There's no cleanup Go routine.
+		// Cleanup is triggered when new packets are received.
+		// 1. Receive one handshake packet, which triggers the cleanup of the first 0-RTT queue
+		triggerPacket := getLongHeaderPacket(t,
+			&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42},
+			&wire.ExtendedHeader{
+				Header: wire.Header{
+					Type:             protocol.PacketTypeHandshake,
+					SrcConnectionID:  protocol.ParseConnectionID([]byte{5, 4, 3, 2, 1}),
+					DestConnectionID: protocol.ParseConnectionID([]byte{8, 7, 6, 5, 4, 3, 2, 1}),
+					Length:           123,
+					Version:          protocol.Version1,
+				},
+				PacketNumberLen: protocol.PacketNumberLen4,
 			},
-			PacketNumberLen: protocol.PacketNumberLen4,
-		},
-		make([]byte, 123),
-	)
-	triggerPacket.rcvTime = firstRcvTime.Add(max0RTTQueueingDuration + time.Nanosecond)
-	server.handlePacket(triggerPacket)
-	require.Eventually(t,
-		func() bool { return len(eventRecorder.Events(qlog.PacketDropped{})) == 2 },
-		time.Second,
-		10*time.Millisecond,
-	)
-	require.Equal(t,
-		[]qlogwriter.Event{
+			make([]byte, 123),
+		)
+		triggerPacket.rcvTime = firstRcvTime.Add(max0RTTQueueingDuration + time.Nanosecond)
+		server.handlePacket(triggerPacket)
+		synctest.Wait()
+		require.Equal(t,
+			[]qlogwriter.Event{
+				qlog.PacketDropped{
+					Header: qlog.PacketHeader{
+						PacketType:   qlog.PacketTypeHandshake,
+						PacketNumber: protocol.InvalidPacketNumber,
+						Version:      protocol.Version1,
+					},
+					Raw:     qlog.RawInfo{Length: int(triggerPacket.Size()), PayloadLength: qlog.OmitLength},
+					Trigger: qlog.PacketDropUnexpectedPacket,
+				},
+				qlog.PacketDropped{
+					Header: qlog.PacketHeader{
+						PacketType:   qlog.PacketType0RTT,
+						PacketNumber: protocol.InvalidPacketNumber,
+						Version:      protocol.Version1,
+					},
+					Raw:     qlog.RawInfo{Length: int(sizes[0]), PayloadLength: qlog.OmitLength},
+					Trigger: qlog.PacketDropDOSPrevention,
+				},
+			},
+			eventRecorder.Events(qlog.PacketDropped{}),
+		)
+		eventRecorder.Clear()
+
+		// 2. Receive another handshake packet, which triggers the cleanup of the other 0-RTT queues
+		triggerPacket = getLongHeaderPacket(t,
+			&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42},
+			&wire.ExtendedHeader{
+				Header: wire.Header{
+					Type:             protocol.PacketTypeHandshake,
+					SrcConnectionID:  protocol.ParseConnectionID([]byte{5, 4, 3, 2, 1}),
+					DestConnectionID: protocol.ParseConnectionID([]byte{8, 7, 6, 5, 4, 3, 2, 1}),
+					Length:           124,
+					Version:          protocol.Version1,
+				},
+				PacketNumberLen: protocol.PacketNumberLen4,
+			},
+			make([]byte, 124),
+		)
+		triggerPacket.rcvTime = otherRcvTime.Add(max0RTTQueueingDuration + time.Nanosecond)
+		server.handlePacket(triggerPacket)
+
+		expectedEvents := []qlogwriter.Event{
 			qlog.PacketDropped{
 				Header: qlog.PacketHeader{
 					PacketType:   qlog.PacketTypeHandshake,
@@ -1353,68 +1297,20 @@ func TestServer0RTTQueueing(t *testing.T) {
 				Raw:     qlog.RawInfo{Length: int(triggerPacket.Size()), PayloadLength: qlog.OmitLength},
 				Trigger: qlog.PacketDropUnexpectedPacket,
 			},
-			qlog.PacketDropped{
+		}
+		for i := range max0RTTQueues - 1 {
+			expectedEvents = append(expectedEvents, qlog.PacketDropped{
 				Header: qlog.PacketHeader{
 					PacketType:   qlog.PacketType0RTT,
 					PacketNumber: protocol.InvalidPacketNumber,
 					Version:      protocol.Version1,
 				},
-				Raw:     qlog.RawInfo{Length: int(sizes[0]), PayloadLength: qlog.OmitLength},
+				Raw:     qlog.RawInfo{Length: int(sizes[i+1]), PayloadLength: qlog.OmitLength},
 				Trigger: qlog.PacketDropDOSPrevention,
-			},
-		},
-		eventRecorder.Events(qlog.PacketDropped{}),
-	)
-	eventRecorder.Clear()
-
-	// 2. Receive another handshake packet, which triggers the cleanup of the other 0-RTT queues
-	triggerPacket = getLongHeaderPacket(t,
-		&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 42},
-		&wire.ExtendedHeader{
-			Header: wire.Header{
-				Type:             protocol.PacketTypeHandshake,
-				SrcConnectionID:  protocol.ParseConnectionID([]byte{5, 4, 3, 2, 1}),
-				DestConnectionID: protocol.ParseConnectionID([]byte{8, 7, 6, 5, 4, 3, 2, 1}),
-				Length:           124,
-				Version:          protocol.Version1,
-			},
-			PacketNumberLen: protocol.PacketNumberLen4,
-		},
-		make([]byte, 124),
-	)
-	triggerPacket.rcvTime = otherRcvTime.Add(max0RTTQueueingDuration + time.Nanosecond)
-	server.handlePacket(triggerPacket)
-
-	expectedEvents := []qlogwriter.Event{
-		qlog.PacketDropped{
-			Header: qlog.PacketHeader{
-				PacketType:   qlog.PacketTypeHandshake,
-				PacketNumber: protocol.InvalidPacketNumber,
-				Version:      protocol.Version1,
-			},
-			Raw:     qlog.RawInfo{Length: int(triggerPacket.Size()), PayloadLength: qlog.OmitLength},
-			Trigger: qlog.PacketDropUnexpectedPacket,
-		},
-	}
-	for i := range max0RTTQueues - 1 {
-		expectedEvents = append(expectedEvents, qlog.PacketDropped{
-			Header: qlog.PacketHeader{
-				PacketType:   qlog.PacketType0RTT,
-				PacketNumber: protocol.InvalidPacketNumber,
-				Version:      protocol.Version1,
-			},
-			Raw:     qlog.RawInfo{Length: int(sizes[i+1]), PayloadLength: qlog.OmitLength},
-			Trigger: qlog.PacketDropDOSPrevention,
-		})
-	}
-	require.Eventually(t,
-		func() bool { return len(eventRecorder.Events(qlog.PacketDropped{})) == len(expectedEvents) },
-		time.Second,
-		10*time.Millisecond,
-	)
-
-	// queues are dropped in random order
-	for _, event := range expectedEvents {
-		require.Contains(t, eventRecorder.Events(qlog.PacketDropped{}), event)
-	}
+			})
+		}
+		synctest.Wait()
+		// queues are dropped in random order
+		require.ElementsMatch(t, expectedEvents, eventRecorder.Events(qlog.PacketDropped{}))
+	})
 }
