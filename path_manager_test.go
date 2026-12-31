@@ -36,9 +36,10 @@ func TestPathManagerIntentionalMigration(t *testing.T) {
 	require.True(t, ok)
 	require.True(t, isNew)
 	require.Equal(t, pathID(0), id)
-	connID, frames, shouldSwitch := pm.HandlePacket(
+	connID, frames, _, shouldSwitch := pm.HandlePacket(
 		&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000},
 		now,
+		1200,
 		&wire.PathChallengeFrame{Data: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}},
 		false,
 	)
@@ -57,9 +58,10 @@ func TestPathManagerIntentionalMigration(t *testing.T) {
 	require.True(t, ok)
 	require.False(t, isNew)
 	require.Equal(t, pathID(0), id)
-	connID, frames, shouldSwitch = pm.HandlePacket(
+	connID, frames, _, shouldSwitch = pm.HandlePacket(
 		&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000},
 		now,
+		1200,
 		nil,
 		false,
 	)
@@ -73,7 +75,7 @@ func TestPathManagerIntentionalMigration(t *testing.T) {
 	require.True(t, ok)
 	require.True(t, isNew)
 	require.Equal(t, pathID(1), id)
-	connID, frames, shouldSwitch = pm.HandlePacket(addr2, now, nil, false)
+	connID, frames, _, shouldSwitch = pm.HandlePacket(addr2, now, 1200, nil, false)
 	require.Equal(t, connIDs[1], connID)
 	require.Len(t, frames, 1)
 	require.IsType(t, &wire.PathChallengeFrame{}, frames[0].Frame)
@@ -85,9 +87,10 @@ func TestPathManagerIntentionalMigration(t *testing.T) {
 	for _, f := range frames {
 		f.Handler.OnAcked(f.Frame)
 	}
-	connID, frames, shouldSwitch = pm.HandlePacket(
+	connID, frames, _, shouldSwitch = pm.HandlePacket(
 		&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000},
 		now,
+		1200,
 		nil,
 		false,
 	)
@@ -97,16 +100,17 @@ func TestPathManagerIntentionalMigration(t *testing.T) {
 
 	// receiving a PATH_RESPONSE for the second path confirms the path
 	pm.HandlePathResponseFrame(&wire.PathResponseFrame{Data: pc2.Data})
-	connID, frames, shouldSwitch = pm.HandlePacket(addr2, now, nil, false)
+	connID, frames, _, shouldSwitch = pm.HandlePacket(addr2, now, 1200, nil, false)
 	require.Zero(t, connID)
 	require.Empty(t, frames)
 	require.False(t, shouldSwitch) // no non-probing packet received yet
 	require.Empty(t, retiredConnIDs)
 
 	// confirming the path doesn't remove other paths
-	connID, frames, shouldSwitch = pm.HandlePacket(
+	connID, frames, _, shouldSwitch = pm.HandlePacket(
 		&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000},
 		now,
+		1200,
 		nil,
 		false,
 	)
@@ -115,9 +119,10 @@ func TestPathManagerIntentionalMigration(t *testing.T) {
 	require.False(t, shouldSwitch)
 
 	// now receive a non-probing packet for the new path
-	connID, frames, shouldSwitch = pm.HandlePacket(
+	connID, frames, _, shouldSwitch = pm.HandlePacket(
 		&net.UDPAddr{IP: net.IPv4(5, 6, 7, 8), Port: 1000},
 		now,
+		1200,
 		nil,
 		true,
 	)
@@ -130,7 +135,7 @@ func TestPathManagerIntentionalMigration(t *testing.T) {
 
 	// switching to the path removes other paths
 	pm.GetOrCreatePath(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000}, now)
-	connID, frames, shouldSwitch = pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000}, now, nil, false)
+	connID, frames, _, shouldSwitch = pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000}, now, 1200, nil, false)
 	require.Equal(t, connIDs[2], connID)
 	require.NotEmpty(t, frames)
 	require.NotEqual(t, frames[0].Frame.(*wire.PathChallengeFrame).Data, pc1.Data)
@@ -150,9 +155,10 @@ func TestPathManagerMultipleProbes(t *testing.T) {
 	now := monotime.Now()
 	// first receive a packet without a PATH_CHALLENGE
 	pm.GetOrCreatePath(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000}, now)
-	connID, frames, shouldSwitch := pm.HandlePacket(
+	connID, frames, _, shouldSwitch := pm.HandlePacket(
 		&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000},
 		now,
+		1200,
 		nil,
 		false,
 	)
@@ -162,9 +168,10 @@ func TestPathManagerMultipleProbes(t *testing.T) {
 	require.False(t, shouldSwitch)
 
 	// now receive a packet on the same path with a PATH_CHALLENGE
-	connID, frames, shouldSwitch = pm.HandlePacket(
+	connID, frames, _, shouldSwitch = pm.HandlePacket(
 		&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000},
 		now,
+		1200,
 		&wire.PathChallengeFrame{Data: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}},
 		false,
 	)
@@ -174,9 +181,10 @@ func TestPathManagerMultipleProbes(t *testing.T) {
 	require.False(t, shouldSwitch)
 
 	// now receive another packet on the same path with a PATH_RESPONSE
-	connID, frames, shouldSwitch = pm.HandlePacket(
+	connID, frames, _, shouldSwitch = pm.HandlePacket(
 		&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000},
 		now,
+		1200,
 		&wire.PathChallengeFrame{Data: [8]byte{8, 7, 6, 5, 4, 3, 2, 1}},
 		false,
 	)
@@ -205,7 +213,7 @@ func TestPathManagerNATRebinding(t *testing.T) {
 
 	now := monotime.Now()
 	pm.GetOrCreatePath(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000}, now)
-	connID, frames, shouldSwitch := pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000}, now, nil, true)
+	connID, frames, _, shouldSwitch := pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000}, now, 1200, nil, true)
 	require.Equal(t, connIDs[0], connID)
 	require.Len(t, frames, 1)
 	require.IsType(t, &wire.PathChallengeFrame{}, frames[0].Frame)
@@ -216,7 +224,7 @@ func TestPathManagerNATRebinding(t *testing.T) {
 	// receiving a PATH_RESPONSE for the second path confirms the path
 	pm.HandlePathResponseFrame(&wire.PathResponseFrame{Data: pc1.Data})
 	// we now switch to the new path, as soon as the next packet on that path is received
-	connID, frames, shouldSwitch = pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000}, now, nil, false)
+	connID, frames, _, shouldSwitch = pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000}, now, 1200, nil, false)
 	require.Zero(t, connID)
 	require.Empty(t, frames)
 	require.True(t, shouldSwitch)
@@ -259,7 +267,7 @@ func TestPathManagerRetransmissions(t *testing.T) {
 				{19 * rtt, false},
 				{23 * rtt, true}, // fourth retry after eight RTTs from the late packet
 			} {
-				id, frames, shouldSwitch := pm.HandlePacket(addr, now.Add(packet.at), nil, true)
+				id, frames, _, shouldSwitch := pm.HandlePacket(addr, now.Add(packet.at), 1200, nil, true)
 				require.False(t, shouldSwitch, "packet at %s", packet.at)
 				if !packet.wantChallenge {
 					require.Zero(t, id)
@@ -286,14 +294,14 @@ func TestPathManagerRetransmissions(t *testing.T) {
 			pm.HandlePathResponseFrame(&wire.PathResponseFrame{Data: challenge})
 			// Once validated, even a packet at the next retry deadline needs no new challenge.
 			now = now.Add((23 + 16) * rtt)
-			id, frames, shouldSwitch := pm.HandlePacket(addr, now, nil, false)
+			id, frames, _, shouldSwitch := pm.HandlePacket(addr, now, 1200, nil, false)
 			require.Zero(t, id)
 			require.Empty(t, frames)
 			require.True(t, shouldSwitch)
 
 			// A validated path still answers the peer's challenges without probing again.
 			pc := &wire.PathChallengeFrame{Data: [8]byte{8, 7, 6, 5, 4, 3, 2, 1}}
-			id, frames, shouldSwitch = pm.HandlePacket(addr, now, pc, false)
+			id, frames, _, shouldSwitch = pm.HandlePacket(addr, now, 1200, pc, false)
 			require.Equal(t, connID, id)
 			require.Len(t, frames, 1)
 			require.Equal(t, &wire.PathResponseFrame{Data: pc.Data}, frames[0].Frame)
@@ -322,7 +330,7 @@ func TestPathManagerLimits(t *testing.T) {
 	require.Greater(t, pathTimeout, maxPaths*time.Second)
 	for i := range maxPaths {
 		pm.GetOrCreatePath(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000 + i}, now)
-		connID, frames, _ := pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000 + i}, now, nil, true)
+		connID, frames, _, _ := pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000 + i}, now, 1200, nil, true)
 		require.NotEmpty(t, frames)
 		require.Equal(t, connIDs[i], connID)
 		if i == 0 {
@@ -334,7 +342,7 @@ func TestPathManagerLimits(t *testing.T) {
 	now = firstPathTime.Add(pathTimeout - time.Second)
 	_, _, ok := pm.GetOrCreatePath(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 2000}, now)
 	require.False(t, ok)
-	connID, frames, _ := pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 2000}, now, nil, true)
+	connID, frames, _, _ := pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 2000}, now, 1200, nil, true)
 	require.Zero(t, connID)
 	require.Empty(t, frames)
 
@@ -343,8 +351,8 @@ func TestPathManagerLimits(t *testing.T) {
 	// 1. Before the oldest path expires, respond even though all path slots are occupied.
 	// 2. After it expires, respond without evicting it, since this is an existing path.
 	for _, rcvTime := range []monotime.Time{now, firstPathTime.Add(pathTimeout + time.Second)} {
-		connID, frames, shouldSwitch := pm.HandlePacket(
-			&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000 + maxPaths - 1}, rcvTime, pc, false,
+		connID, frames, _, shouldSwitch := pm.HandlePacket(
+			&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000 + maxPaths - 1}, rcvTime, 1200, pc, false,
 		)
 		require.Equal(t, connIDs[maxPaths-1], connID)
 		require.Len(t, frames, 2)
@@ -358,7 +366,7 @@ func TestPathManagerLimits(t *testing.T) {
 	now = firstPathTime.Add(pathTimeout + time.Second)
 	connIDIndex := maxPaths
 	pm.GetOrCreatePath(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000 + maxPaths}, now)
-	connID, frames, _ = pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000 + maxPaths}, now, nil, true)
+	connID, frames, _, _ = pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000 + maxPaths}, now, 1200, nil, true)
 	require.NotEmpty(t, frames)
 	require.Equal(t, connIDs[connIDIndex], connID)
 	require.Equal(t, []protocol.ConnectionID{firstPathConnID}, retiredConnIDs)
@@ -369,7 +377,7 @@ func TestPathManagerLimits(t *testing.T) {
 	pm.SwitchToPath(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000})
 	for i := range maxPaths {
 		pm.GetOrCreatePath(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 3000 + i}, now)
-		connID, frames, _ := pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 3000 + i}, now, nil, true)
+		connID, frames, _, _ := pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 3000 + i}, now, 1200, nil, true)
 		if i == 0 {
 			f1 = frames
 		}
@@ -379,16 +387,65 @@ func TestPathManagerLimits(t *testing.T) {
 	}
 	// again, the maximum number of paths is already being probed
 	pm.GetOrCreatePath(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 2000}, now)
-	connID, frames, _ = pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 2000}, now, nil, true)
+	connID, frames, _, _ = pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 2000}, now, 1200, nil, true)
 	require.Zero(t, connID)
 	require.Empty(t, frames)
 
 	// losing the frame doesn't free up a path
 	f1[0].Handler.OnLost(f1[0].Frame)
 	pm.GetOrCreatePath(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 4000}, now)
-	connID, frames, _ = pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 4000}, now, nil, true)
+	connID, frames, _, _ = pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 4000}, now, 1200, nil, true)
 	require.Zero(t, connID)
 	require.Empty(t, frames)
+}
+
+func TestPathManagerAmplificationLimit(t *testing.T) {
+	pm := newPathManager(
+		func(pathID) (protocol.ConnectionID, bool) { return protocol.ConnectionID{}, true },
+		func(pathID) {},
+		utils.DefaultLogger,
+	)
+	now := monotime.Now()
+	challenges := make(map[int][8]byte) // the last PATH_CHALLENGE sent to each port
+	// returns the size of the probe packet
+	handlePacket := func(port int, size protocol.ByteCount, pc *wire.PathChallengeFrame) int {
+		addr := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: port}
+		pm.GetOrCreatePath(addr, now)
+		_, frames, probeSize, _ := pm.HandlePacket(addr, now, size, pc, false)
+		for _, f := range frames {
+			if c, ok := f.Frame.(*wire.PathChallengeFrame); ok {
+				challenges[port] = c.Data
+			}
+		}
+		return int(probeSize)
+	}
+
+	// the limit allows a 1200 byte packet
+	require.Equal(t, 1200, handlePacket(1, 410, nil))
+	// a PATH_RESPONSE never exceeds the limit
+	require.Equal(t, 3*(410+30)-1200, handlePacket(1, 30, &wire.PathChallengeFrame{}))
+
+	// all paths share the budget for exceeding the limit
+	require.Equal(t, 1200, handlePacket(2, 30, nil))
+	require.Equal(t, 1200, handlePacket(3, 30, nil))
+	now = now.Add(time.Second)
+	require.Equal(t, 90, handlePacket(2, 30, nil))
+	// packets that don't trigger a probe count towards the limit
+	require.Zero(t, handlePacket(2, 370, nil))
+	now = now.Add(time.Second)
+	require.Equal(t, 1200, handlePacket(2, 30, nil))
+
+	// the limit doesn't apply to validated paths
+	pm.HandlePathResponseFrame(&wire.PathResponseFrame{Data: challenges[1]})
+	pm.HandlePathResponseFrame(&wire.PathResponseFrame{Data: challenges[3]})
+	require.Equal(t, 1200, handlePacket(3, 30, &wire.PathChallengeFrame{}))
+	// validating a path only refunds the budget used on that path
+	now = now.Add(pathTimeout) // paths can now be evicted
+	require.Equal(t, 1200, handlePacket(4, 30, nil))
+	require.Equal(t, 90, handlePacket(5, 30, nil))
+	// switching to a path doesn't refund the budget used on other paths
+	pm.SwitchToPath(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 3})
+	require.Equal(t, 90, handlePacket(6, 30, nil))
 }
 
 type mockAddr struct {
