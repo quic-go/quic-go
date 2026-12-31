@@ -2673,17 +2673,25 @@ func TestConnectionGSOBatchECN(t *testing.T) {
 
 func TestConnectionPTOProbePackets(t *testing.T) {
 	t.Run("Initial", func(t *testing.T) {
-		testConnectionPTOProbePackets(t, protocol.EncryptionInitial)
+		testConnectionPTOProbePackets(t, protocol.EncryptionInitial, false)
 	})
 	t.Run("Handshake", func(t *testing.T) {
-		testConnectionPTOProbePackets(t, protocol.EncryptionHandshake)
+		testConnectionPTOProbePackets(t, protocol.EncryptionHandshake, false)
 	})
 	t.Run("1-RTT", func(t *testing.T) {
-		testConnectionPTOProbePackets(t, protocol.Encryption1RTT)
+		testConnectionPTOProbePackets(t, protocol.Encryption1RTT, false)
+	})
+	t.Run("1-RTT, peer supports ACK frequency", func(t *testing.T) {
+		testConnectionPTOProbePackets(t, protocol.Encryption1RTT, true)
 	})
 }
 
-func testConnectionPTOProbePackets(t *testing.T, encLevel protocol.EncryptionLevel) {
+func testConnectionPTOProbePackets(t *testing.T, encLevel protocol.EncryptionLevel, immediateAck bool) {
+	t.Setenv(enableAckFrequencyEnv, "true")
+	peerParams := &wire.TransportParameters{}
+	if immediateAck {
+		peerParams.MinAckDelay = new(time.Millisecond)
+	}
 	synctest.Test(t, func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		sph := mockackhandler.NewMockSentPacketHandler(mockCtrl)
@@ -2693,6 +2701,7 @@ func testConnectionPTOProbePackets(t *testing.T, encLevel protocol.EncryptionLev
 			false,
 			connectionOptSentPacketHandler(sph),
 		)
+		tc.conn.peerParams.Store(peerParams)
 
 		var sendMode ackhandler.SendMode
 		switch encLevel {
@@ -2712,7 +2721,7 @@ func testConnectionPTOProbePackets(t *testing.T, encLevel protocol.EncryptionLev
 		sph.EXPECT().QueueProbePacket(encLevel.PacketNumberSpace()).Return(false)
 		sph.EXPECT().SentPacket(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any())
 
-		tc.packer.EXPECT().PackPTOProbePacket(encLevel, gomock.Any(), true, false, gomock.Any(), protocol.Version1).DoAndReturn(
+		tc.packer.EXPECT().PackPTOProbePacket(encLevel, gomock.Any(), true, immediateAck, gomock.Any(), protocol.Version1).DoAndReturn(
 			func(protocol.EncryptionLevel, protocol.ByteCount, bool, bool, monotime.Time, protocol.Version) (*coalescedPacket, error) {
 				return &coalescedPacket{
 					buffer:         udp.GetPacketBuffer(),
@@ -3936,6 +3945,45 @@ func testConnectionDatagrams(t *testing.T, enabled bool) {
 	d, err = tc.conn.ReceiveDatagram(ctx)
 	require.NoError(t, err)
 	require.Equal(t, []byte("bar"), d)
+}
+
+func TestConnectionAckFrequency(t *testing.T) {
+	now := monotime.Now()
+	// each of these frames causes the packet to be acknowledged immediately
+	for ft, f := range map[wire.FrameType]wire.Frame{
+		wire.FrameTypeAckFrequency: &wire.AckFrequencyFrame{AckElicitingThreshold: 0, RequestedMaxAckDelay: ackhandler.MinAckDelay},
+		wire.FrameTypeImmediateAck: &wire.ImmediateAckFrame{},
+	} {
+		data, err := f.Append(nil, protocol.Version1)
+		require.NoError(t, err)
+
+		t.Setenv(enableAckFrequencyEnv, "")
+		tc := newServerTestConnection(t, nil, nil, false)
+		_, _, err = tc.conn.handleUnpackedShortHeaderPacket(protocol.ConnectionID{}, 42, data, protocol.ECNNon, now, nil)
+		require.ErrorIs(t, err, &qerr.TransportError{ErrorCode: qerr.FrameEncodingError, FrameType: uint64(ft)})
+
+		t.Setenv(enableAckFrequencyEnv, "true")
+		tc = newServerTestConnection(t, nil, nil, false)
+		_, _, err = tc.conn.handleUnpackedShortHeaderPacket(protocol.ConnectionID{}, 42, data, protocol.ECNNon, now, nil)
+		require.NoError(t, err)
+		require.NotNil(t, tc.receivedPacketHandler().GetAckFrame(protocol.Encryption1RTT, now, true))
+	}
+}
+
+func TestConnectionAckFrequencyPeerSupport(t *testing.T) {
+	t.Setenv(enableAckFrequencyEnv, "true")
+	for _, minAckDelay := range []*time.Duration{nil, new(time.Millisecond)} {
+		mockCtrl := gomock.NewController(t)
+		sph := mockackhandler.NewMockSentPacketHandler(mockCtrl)
+		tc := newServerTestConnection(t, mockCtrl, nil, false, connectionOptSentPacketHandler(sph))
+		if minAckDelay != nil {
+			sph.EXPECT().EnableAckFrequency()
+		}
+		require.NoError(t, tc.conn.handleTransportParameters(&wire.TransportParameters{
+			InitialSourceConnectionID: protocol.ZeroLengthConnectionID,
+			MinAckDelay:               minAckDelay,
+		}))
+	}
 }
 
 func TestConnectionSendEmptyDatagram(t *testing.T) {
