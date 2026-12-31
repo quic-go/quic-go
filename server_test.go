@@ -499,7 +499,7 @@ func TestServerTokenValidation(t *testing.T) {
 
 	t.Run("retry token with invalid address", func(t *testing.T) {
 		token, err := tg.NewRetryToken(
-			&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1337},
+			&net.UDPAddr{IP: net.IPv4(192, 168, 0, 1).To4(), Port: 1337},
 			protocol.ConnectionID{},
 			protocol.ConnectionID{},
 			protocol.Version1,
