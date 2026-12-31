@@ -7,12 +7,12 @@ import (
 )
 
 func TestGetAndPutStreamFrames(t *testing.T) {
-	f := GetStreamFrame()
+	f := GetStreamFrame(1000)
 	putStreamFrame(f)
 }
 
 func TestPanicOnPuttingStreamFrameWithWrongCapacity(t *testing.T) {
-	f := GetStreamFrame()
+	f := GetStreamFrame(1000)
 	f.Data = []byte("foobar")
 	require.PanicsWithValue(t, "wire.PutStreamFrame called with packet of wrong size!", func() { putStreamFrame(f) })
 }

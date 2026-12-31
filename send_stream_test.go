@@ -121,6 +121,7 @@ func TestSendStreamWriteData(t *testing.T) {
 		&wire.StreamFrame{StreamID: streamID, Data: []byte("foobar"), DataLenPresent: true},
 		frame.Frame,
 	)
+	require.Less(t, cap(frame.Frame.Data), wire.MinStreamFrameBufferSize)
 	require.True(t, mockCtrl.Satisfied())
 
 	// nothing more to send at this point
@@ -419,7 +420,11 @@ func TestSendStreamLargeTryWriteAll(t *testing.T) {
 		require.Equal(t, offset, frame.Frame.Offset)
 		require.Equal(t, data[offset:offset+40], frame.Frame.Data)
 		// sent frames must not keep the queued data alive
-		require.Equal(t, protocol.MaxPacketBufferSize, cap(frame.Frame.Data))
+		if state == sendStateReady {
+			require.Less(t, cap(frame.Frame.Data), wire.MinStreamFrameBufferSize)
+		} else { // the last frame is the queued frame itself
+			require.Equal(t, protocol.MaxPacketBufferSize, cap(frame.Frame.Data))
+		}
 		offset += 40
 		require.Equal(t, offset < protocol.ByteCount(len(data)), state == sendStateReady)
 	}

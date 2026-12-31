@@ -6,8 +6,7 @@ import (
 	"github.com/quic-go/quic-go/internal/protocol"
 )
 
-// MinStreamFrameBufferSize is the minimum data length of a received STREAM frame, or of
-// the remainder of a STREAM frame split for retransmission, that we use a pooled buffer for.
+// MinStreamFrameBufferSize is the minimum size for which GetStreamFrame uses a pooled buffer.
 // This protects against a DoS where an attacker would make us hold many very small
 // STREAM frames to consume a lot of memory.
 const MinStreamFrameBufferSize = 128
@@ -23,9 +22,16 @@ func init() {
 	}
 }
 
-func GetStreamFrame() *StreamFrame {
-	f := pool.Get().(*StreamFrame)
-	return f
+func usePool(size protocol.ByteCount) bool {
+	return size >= MinStreamFrameBufferSize && size <= protocol.MaxPacketBufferSize
+}
+
+// GetStreamFrame returns a STREAM frame with a buffer for size bytes of data
+func GetStreamFrame(size protocol.ByteCount) *StreamFrame {
+	if usePool(size) {
+		return pool.Get().(*StreamFrame)
+	}
+	return &StreamFrame{Data: make([]byte, 0, size)}
 }
 
 func putStreamFrame(f *StreamFrame) {
