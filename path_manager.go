@@ -37,9 +37,10 @@ type path struct {
 	id             pathID
 	addr           net.Addr
 	lastPacketTime monotime.Time
-	pathChallenges [][8]byte // length is implicitly limited by exponential backoff
+	pathChallenges map[[8]byte]protocol.ByteCount // value: packet size, length is implicitly limited by exponential backoff
 	nextProbeTime  monotime.Time
 	validated      bool
+	probeMTU       bool // a smaller packet validated the path, the path MTU still needs to be validated
 	rcvdNonProbing bool
 	allowance      protocol.ByteCount // bytes that may be sent before the path is validated
 	budgetUsed     int                // probes sent in excess of the allowance
@@ -102,8 +103,8 @@ func (pm *pathManager) HandlePacket(
 			}
 			// Nothing to send:
 			// * the packet didn't contain a PATH_CHALLENGE, and
-			// * the path does not need a probe (already validated, or still inside the backoff).
-			if pathChallenge == nil && (path.validated || t.Before(path.nextProbeTime)) {
+			// * the path does not need a probe (already validated and no MTU probe needed, or still inside the backoff).
+			if pathChallenge == nil && (path.validated && !path.probeMTU || t.Before(path.nextProbeTime)) {
 				return protocol.ConnectionID{}, nil, 0, shouldSwitch
 			}
 			break
@@ -129,17 +130,19 @@ func (pm *pathManager) HandlePacket(
 	// Probe an unvalidated path with a new PATH_CHALLENGE:
 	// * sent on the next packet once nextProbeTime has passed, and
 	// * repeated until a PATH_RESPONSE arrives, ignoring ACKs and loss.
-	if !p.validated && !t.Before(p.nextProbeTime) {
+	// If a smaller packet validated the path, send one more PATH_CHALLENGE to validate the path MTU.
+	if (!p.validated || p.probeMTU) && !t.Before(p.nextProbeTime) {
 		if probeSize < protocol.MinInitialPacketSize && pm.budgetUsed < probeBudget {
 			pm.budgetUsed++
 			p.budgetUsed++
 			probeSize = protocol.MinInitialPacketSize
 		}
+		p.probeMTU = false
 		backoffFactor := 1 << len(p.pathChallenges)
 		p.nextProbeTime = t.Add(utils.DefaultInitialRTT * time.Duration(backoffFactor))
 		var b [8]byte
 		rand.Read(b[:])
-		p.pathChallenges = append(p.pathChallenges, b)
+		p.pathChallenges[b] = probeSize
 		frames = append(frames, ackhandler.Frame{
 			Frame:   &wire.PathChallengeFrame{Data: b},
 			Handler: emptyHandler{},
@@ -183,7 +186,7 @@ func (pm *pathManager) GetOrCreatePath(remoteAddr net.Addr, t monotime.Time) (_ 
 		addr:           remoteAddr,
 		lastPacketTime: t,
 		nextProbeTime:  t,
-		pathChallenges: make([][8]byte, 0, 2),
+		pathChallenges: make(map[[8]byte]protocol.ByteCount),
 	}
 	pm.nextPathID++
 	pm.paths = append(pm.paths, p)
@@ -192,10 +195,14 @@ func (pm *pathManager) GetOrCreatePath(remoteAddr net.Addr, t monotime.Time) (_ 
 
 func (pm *pathManager) HandlePathResponseFrame(f *wire.PathResponseFrame) {
 	for _, p := range pm.paths {
-		if slices.Contains(p.pathChallenges, f.Data) {
+		if size, ok := p.pathChallenges[f.Data]; ok {
 			// path validated
 			p.validated = true
-			p.pathChallenges = nil
+			clear(p.pathChallenges)
+			// RFC 9000, Section 8.2.3: a smaller packet only validates the address.
+			// The path MTU must be validated by sending another PATH_CHALLENGE in a 1200 byte packet.
+			p.probeMTU = size < protocol.MinInitialPacketSize
+			p.nextProbeTime = p.lastPacketTime // don't wait for the backoff
 			// don't refund the entire budget: an attacker can validate its own address, but not the ones it spoofs
 			pm.budgetUsed -= p.budgetUsed
 			p.budgetUsed = 0
