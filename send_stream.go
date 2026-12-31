@@ -1,6 +1,7 @@
 package quic
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"sync"
@@ -471,6 +472,17 @@ func (s *SendStream) popNewStreamFrameForPacket(maxBytes protocol.ByteCount, v p
 		return nil, nil, true
 	}
 	f, hasMoreData := s.popNewStreamFrame(maxDataLen)
+	// Don't hold on to a packet-sized buffer until a small frame is acknowledged.
+	if f.DataLen() < wire.MinStreamFrameBufferSize {
+		small := &wire.StreamFrame{
+			StreamID:       f.StreamID,
+			Offset:         f.Offset,
+			Data:           bytes.Clone(f.Data),
+			DataLenPresent: f.DataLenPresent,
+		}
+		f.PutBack()
+		f = small
+	}
 	if f.DataLen() > 0 {
 		s.writeOffset += f.DataLen()
 	}

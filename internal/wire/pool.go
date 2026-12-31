@@ -6,8 +6,9 @@ import (
 	"github.com/quic-go/quic-go/internal/protocol"
 )
 
-// MinStreamFrameBufferSize is the minimum data length of a received STREAM frame, or of
-// the remainder of a STREAM frame split for retransmission, that we use a pooled buffer for.
+// MinStreamFrameBufferSize is the minimum data length for keeping a pooled buffer
+// when receiving a STREAM frame, sending it for the first time, or queuing the
+// remainder of a frame split for retransmission.
 // This protects against a DoS where an attacker would make us hold many very small
 // STREAM frames to consume a lot of memory.
 const MinStreamFrameBufferSize = 128

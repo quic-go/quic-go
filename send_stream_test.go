@@ -178,6 +178,30 @@ func TestSendStreamWriteData(t *testing.T) {
 	)
 }
 
+func TestSendStreamFrameBufferSize(t *testing.T) {
+	const streamID protocol.StreamID = 42
+	mockSender := NewMockStreamSender(gomock.NewController(t))
+	mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC)
+	mockSender.EXPECT().onHasStreamData(streamID, str).Times(3)
+
+	data := make([]byte, wire.MinStreamFrameBufferSize-1)
+	_, err := str.Write(data)
+	require.NoError(t, err)
+	frame, _, _ := str.popStreamFrame(protocol.MaxPacketBufferSize, protocol.Version1)
+	require.Equal(t, data, frame.Frame.Data)
+	require.LessOrEqual(t, cap(frame.Frame.Data), wire.MinStreamFrameBufferSize)
+
+	// A second Write can grow the buffered frame to the minimum size.
+	_, err = str.Write(data)
+	require.NoError(t, err)
+	_, err = str.Write([]byte{1})
+	require.NoError(t, err)
+	frame, _, _ = str.popStreamFrame(protocol.MaxPacketBufferSize, protocol.Version1)
+	require.Len(t, frame.Frame.Data, wire.MinStreamFrameBufferSize)
+	require.Equal(t, protocol.MaxPacketBufferSize, cap(frame.Frame.Data))
+}
+
 func TestSendStreamWriteWithLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const streamID protocol.StreamID = 42
@@ -419,7 +443,7 @@ func TestSendStreamLargeTryWriteAll(t *testing.T) {
 		require.Equal(t, offset, frame.Frame.Offset)
 		require.Equal(t, data[offset:offset+40], frame.Frame.Data)
 		// sent frames must not keep the queued data alive
-		require.Equal(t, protocol.MaxPacketBufferSize, cap(frame.Frame.Data))
+		require.Less(t, cap(frame.Frame.Data), wire.MinStreamFrameBufferSize)
 		offset += 40
 		require.Equal(t, offset < protocol.ByteCount(len(data)), state == sendStateReady)
 	}
