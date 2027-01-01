@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/quic-go/quic-go/internal/israce"
 	"github.com/quic-go/quic-go/internal/monotime"
 	"github.com/quic-go/quic-go/internal/protocol"
 	"github.com/quic-go/quic-go/internal/utils"
@@ -1229,4 +1230,44 @@ func testReceiveStreamCancelReadAfterResetStreamAt(t *testing.T, read func(*Rece
 		str.CancelRead(1234)
 		require.ErrorIs(t, <-errChan, &StreamError{StreamID: 42, ErrorCode: 1337, Remote: true})
 	})
+}
+
+func TestReceiveStreamHandleStreamFrameAllocs(t *testing.T) {
+	if israce.Enabled {
+		t.Skip("the race detector allocates")
+	}
+	mockCtrl := gomock.NewController(t)
+	mockSender := NewMockStreamSender(mockCtrl)
+	mockSender.EXPECT().onHasStreamControlFrame(gomock.Any(), gomock.Any()).AnyTimes()
+	mockSender.EXPECT().onHasConnectionData().AnyTimes()
+	str := newReceiveStream(42, mockSender, newTestStreamFlowController(42))
+
+	const frameSize = 1024
+	buf := make([]byte, frameSize)
+	now := monotime.Now()
+	var offset protocol.ByteCount
+	// Warm up the stream frame pool and frameSorter map.
+	f := wire.GetStreamFrame()
+	f.Offset = offset
+	f.Fin = false
+	f.Data = f.Data[:frameSize]
+	require.NoError(t, str.handleStreamFrame(f, now))
+	_, err := str.Read(buf)
+	require.NoError(t, err)
+	offset += frameSize
+
+	allocs := testing.AllocsPerRun(100, func() {
+		f := wire.GetStreamFrame()
+		f.Offset = offset
+		f.Fin = false
+		f.Data = f.Data[:frameSize]
+		if err := str.handleStreamFrame(f, now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := str.Read(buf); err != nil {
+			t.Fatal(err)
+		}
+		offset += frameSize
+	})
+	require.Zero(t, allocs)
 }
