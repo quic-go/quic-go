@@ -613,8 +613,10 @@ func testSentPacketHandlerAmplificationLimitClient(t *testing.T, with0RTT, dropH
 	require.Equal(t, SendAny, sph.SendMode(monotime.Now()))
 	pn := sph.PopPacketNumber(protocol.PacketNumberSpaceInitial)
 	sph.SentPacket(monotime.Now(), pn, protocol.InvalidPacketNumber, nil, []Frame{{Frame: &wire.PingFrame{}}}, protocol.EncryptionInitial, protocol.ECNNon, 999, false, false)
+	var pn0RTT protocol.PacketNumber
 	if with0RTT {
-		sph.SentPacket(monotime.Now(), sph.PopPacketNumber(protocol.PacketNumberSpaceAppData), protocol.InvalidPacketNumber, nil, []Frame{{Frame: &wire.PingFrame{}}}, protocol.Encryption0RTT, protocol.ECNNon, 999, false, false)
+		pn0RTT = sph.PopPacketNumber(protocol.PacketNumberSpaceAppData)
+		sph.SentPacket(monotime.Now(), pn0RTT, protocol.InvalidPacketNumber, nil, []Frame{{Frame: &wire.PingFrame{}}}, protocol.Encryption0RTT, protocol.ECNNon, 999, false, false)
 	}
 	// it's not surprising that the loss detection timer is set, as this packet might be lost...
 	require.NotZero(t, sph.GetLossDetectionTimeout())
@@ -642,6 +644,11 @@ func testSentPacketHandlerAmplificationLimitClient(t *testing.T, with0RTT, dropH
 	// once the Initial packet number space is dropped, we need to send a Handshake PTO packet,
 	// even if we haven't sent any packet in the Handshake packet number space yet
 	sph.DropPackets(protocol.EncryptionInitial, monotime.Now())
+	if with0RTT {
+		// the server can acknowledge 0-RTT packets before it completes address validation
+		_, err := sph.ReceivedAck(&wire.AckFrame{AckRanges: ackRanges(pn0RTT)}, protocol.Encryption1RTT, monotime.Now())
+		require.NoError(t, err)
+	}
 	require.NotZero(t, sph.GetLossDetectionTimeout())
 	sph.OnLossDetectionTimeout(monotime.Now())
 	require.Equal(t, SendPTOHandshake, sph.SendMode(monotime.Now()))
