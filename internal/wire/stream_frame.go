@@ -63,12 +63,11 @@ func ParseStreamFrame(b []byte, typ FrameType, _ protocol.Version) (*StreamFrame
 			frame.Data = make([]byte, dataLen)
 		}
 	} else {
-		frame = GetStreamFrame()
-		// The STREAM frame can't be larger than the StreamFrame we obtained from the buffer,
-		// since those StreamFrames have a buffer length of the maximum packet size.
-		if dataLen > uint64(cap(frame.Data)) {
+		// received STREAM frames can't be larger than a packet
+		if dataLen > protocol.MaxPacketBufferSize {
 			return nil, 0, io.EOF
 		}
+		frame = GetStreamFrame(protocol.ByteCount(dataLen))
 		frame.Data = frame.Data[:dataLen]
 	}
 
@@ -131,6 +130,19 @@ func (f *StreamFrame) DataLen() protocol.ByteCount {
 	return protocol.ByteCount(len(f.Data))
 }
 
+// AppendData appends data to the frame
+func (f *StreamFrame) AppendData(data []byte) {
+	size := f.DataLen() + protocol.ByteCount(len(data))
+	if f.fromPool != usePool(size) {
+		other := GetStreamFrame(size)
+		other.Data = append(other.Data[:0], f.Data...)
+		other.Data, f.Data = f.Data, other.Data
+		other.fromPool, f.fromPool = f.fromPool, other.fromPool
+		other.PutBack()
+	}
+	f.Data = append(f.Data, data...)
+}
+
 // MaxDataLen returns the maximum data length
 // If 0 is returned, writing will fail (a STREAM frame must contain at least 1 byte of data).
 func (f *StreamFrame) MaxDataLen(maxSize protocol.ByteCount, _ protocol.Version) protocol.ByteCount {
@@ -168,13 +180,7 @@ func (f *StreamFrame) MaybeSplitOffFrame(maxSize protocol.ByteCount, version pro
 		return nil, true
 	}
 
-	// Don't use a pooled buffer for a small remainder, see MinStreamFrameBufferSize.
-	var new *StreamFrame
-	if f.DataLen()-n < MinStreamFrameBufferSize {
-		new = &StreamFrame{}
-	} else {
-		new = GetStreamFrame()
-	}
+	new := GetStreamFrame(f.DataLen() - n)
 	new.StreamID = f.StreamID
 	new.Offset = f.Offset
 	new.Fin = false

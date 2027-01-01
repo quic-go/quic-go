@@ -189,26 +189,9 @@ func (s *SendStream) tryWriteAll(p []byte) (bool /* is newly completed */, bool 
 	}
 
 	if s.nextFrame == nil {
-		s.nextFrame = wire.GetStreamFrame()
-		s.nextFrame.Offset = s.writeOffset
-		s.nextFrame.StreamID = s.streamID
-		s.nextFrame.DataLenPresent = true
-		s.nextFrame.Data = s.nextFrame.Data[:0]
-	}
-	if len(s.nextFrame.Data)+len(p) > cap(s.nextFrame.Data) {
-		// Pooled STREAM frames must keep their packet-sized buffer.
-		// Use a non-pooled frame when the queued data grows beyond that.
-		// append grows the buffer geometrically, so repeated calls don't copy it every time.
-		nextFrame := &wire.StreamFrame{
-			StreamID:       s.streamID,
-			Offset:         s.nextFrame.Offset,
-			DataLenPresent: true,
-			Data:           append(s.nextFrame.Data, p...),
-		}
-		s.nextFrame.PutBack()
-		s.nextFrame = nextFrame
+		s.nextFrame = s.newStreamFrame(s.writeOffset, p)
 	} else {
-		s.nextFrame.Data = append(s.nextFrame.Data, p...)
+		s.nextFrame.AppendData(p)
 	}
 	s.nextFrameReserved = true
 	return false, true, nil
@@ -263,17 +246,9 @@ func (s *SendStream) write(p []byte, limiter func(int) int) (bool /* is newly co
 		// allowing us to set the FIN bit on that frame (instead of sending an empty STREAM frame with FIN).
 		if s.canBufferStreamFrame() && len(s.dataForWriting) > 0 {
 			if s.nextFrame == nil {
-				f := wire.GetStreamFrame()
-				f.Offset = s.writeOffset
-				f.StreamID = s.streamID
-				f.DataLenPresent = true
-				f.Data = f.Data[:len(s.dataForWriting)]
-				copy(f.Data, s.dataForWriting)
-				s.nextFrame = f
+				s.nextFrame = s.newStreamFrame(s.writeOffset, s.dataForWriting)
 			} else {
-				l := len(s.nextFrame.Data)
-				s.nextFrame.Data = s.nextFrame.Data[:l+len(s.dataForWriting)]
-				copy(s.nextFrame.Data[l:], s.dataForWriting)
+				s.nextFrame.AppendData(s.dataForWriting)
 			}
 			s.dataForWriting = nil
 			bytesWritten = len(p)
@@ -507,36 +482,36 @@ func (s *SendStream) maybeGetBlockedFrame() *wire.StreamDataBlockedFrame {
 func (s *SendStream) popNewStreamFrame(maxDataLen protocol.ByteCount) (_ *wire.StreamFrame, hasMoreData bool) {
 	if s.nextFrame != nil {
 		nextFrame := s.nextFrame
-		nextFrameReserved := s.nextFrameReserved
-		s.nextFrame = nil
-		s.nextFrameReserved = false
 		// Only a non-pooled frame holds more than a packet's worth of data.
 		// Send copies, so sent frames don't keep its buffer alive.
-		// Move the rest into a pooled frame once it fits.
+		// Move the rest into a new frame once it fits into a packet.
 		if nextFrame.DataLen() > protocol.MaxPacketBufferSize {
-			f := s.newPooledStreamFrame(s.writeOffset, nextFrame.Data[:maxDataLen])
+			f := s.newStreamFrame(s.writeOffset, nextFrame.Data[:maxDataLen])
 			nextFrame.Data = nextFrame.Data[maxDataLen:]
 			nextFrame.Offset += maxDataLen
 			if nextFrame.DataLen() <= protocol.MaxPacketBufferSize {
-				nextFrame = s.newPooledStreamFrame(nextFrame.Offset, nextFrame.Data)
+				s.nextFrame = s.newStreamFrame(nextFrame.Offset, nextFrame.Data)
 			}
-			s.nextFrame = nextFrame
-			s.nextFrameReserved = nextFrameReserved
 			return f, true
 		}
 		if nextFrame.DataLen() > maxDataLen {
-			s.nextFrame = s.newPooledStreamFrame(s.writeOffset+maxDataLen, nextFrame.Data[maxDataLen:])
-			nextFrame.Data = nextFrame.Data[:maxDataLen]
-			s.nextFrameReserved = nextFrameReserved
-		} else if nextFrame.DataLen() < maxDataLen {
+			// send a copy, since flow control might only allow a few bytes
+			f := s.newStreamFrame(s.writeOffset, nextFrame.Data[:maxDataLen])
+			nextFrame.Data = append(nextFrame.Data[:0], nextFrame.Data[maxDataLen:]...)
+			nextFrame.Offset += maxDataLen
+			return f, true
+		}
+		s.nextFrame = nil
+		s.nextFrameReserved = false
+		if nextFrame.DataLen() < maxDataLen {
 			s.getDataForWriting(nextFrame, maxDataLen-nextFrame.DataLen())
 		} else {
 			s.signalWrite()
 		}
-		return nextFrame, s.nextFrame != nil || s.dataForWriting != nil
+		return nextFrame, s.dataForWriting != nil
 	}
 
-	f := wire.GetStreamFrame()
+	f := wire.GetStreamFrame(maxDataLen)
 	f.Fin = false
 	f.StreamID = s.streamID
 	f.Offset = s.writeOffset
@@ -547,9 +522,9 @@ func (s *SendStream) popNewStreamFrame(maxDataLen protocol.ByteCount) (_ *wire.S
 	return f, s.dataForWriting != nil || s.nextFrame != nil || s.finishedWriting
 }
 
-// newPooledStreamFrame returns a pooled STREAM frame holding a copy of data.
-func (s *SendStream) newPooledStreamFrame(offset protocol.ByteCount, data []byte) *wire.StreamFrame {
-	f := wire.GetStreamFrame()
+// newStreamFrame returns a STREAM frame holding a copy of data
+func (s *SendStream) newStreamFrame(offset protocol.ByteCount, data []byte) *wire.StreamFrame {
+	f := wire.GetStreamFrame(protocol.ByteCount(len(data)))
 	f.StreamID = s.streamID
 	f.Offset = offset
 	f.DataLenPresent = true
@@ -592,12 +567,12 @@ func (s *SendStream) popRetransmissionFrame(maxBytes protocol.ByteCount, v proto
 // getDataForWriting appends up to maxBytes of data from the current Write call to f.
 func (s *SendStream) getDataForWriting(f *wire.StreamFrame, maxBytes protocol.ByteCount) {
 	if protocol.ByteCount(len(s.dataForWriting)) <= maxBytes {
-		f.Data = append(f.Data, s.dataForWriting...)
+		f.AppendData(s.dataForWriting)
 		s.dataForWriting = nil
 		s.signalWrite()
 		return
 	}
-	f.Data = append(f.Data, s.dataForWriting[:maxBytes]...)
+	f.AppendData(s.dataForWriting[:maxBytes])
 	s.dataForWriting = s.dataForWriting[maxBytes:]
 	if s.canBufferStreamFrame() {
 		s.signalWrite()

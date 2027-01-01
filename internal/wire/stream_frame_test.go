@@ -301,6 +301,18 @@ func TestStreamSplitting(t *testing.T) {
 	require.NotPanics(t, f.PutBack)
 }
 
+func TestStreamFrameAppendData(t *testing.T) {
+	f := GetStreamFrame(1000)
+	f.Data = append(f.Data[:0], "foo"...)
+	f.AppendData([]byte("bar"))
+	require.False(t, f.fromPool)
+	f.AppendData(make([]byte, 1000))
+	require.True(t, f.fromPool)
+	f.AppendData(make([]byte, 1000))
+	require.False(t, f.fromPool)
+	require.Equal(t, append([]byte("foobar"), make([]byte, 2000)...), f.Data)
+}
+
 func TestStreamSplittingNoSplitForShortFrame(t *testing.T) {
 	f := &StreamFrame{
 		StreamID:       0x1337,
