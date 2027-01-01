@@ -52,7 +52,10 @@ type frameSorter struct {
 	numGaps int // the number of gaps in all chunks
 }
 
-var errDuplicateStreamData = errors.New("duplicate stream data")
+var (
+	errDuplicateStreamData = errors.New("duplicate stream data")
+	errTooManyGaps         = errors.New("too many gaps in received data")
+)
 
 func newFrameSorter() *frameSorter {
 	return &frameSorter{
@@ -62,12 +65,13 @@ func newFrameSorter() *frameSorter {
 	}
 }
 
+// Push returns errTooManyGaps, and doesn't store the data, if it would create too many gaps.
 func (s *frameSorter) Push(data []byte, offset protocol.ByteCount, doneCb func()) error {
 	err := s.push(data, offset, doneCb)
+	if err != nil && doneCb != nil {
+		doneCb()
+	}
 	if err == errDuplicateStreamData {
-		if doneCb != nil {
-			doneCb()
-		}
 		return nil
 	}
 	return err
@@ -86,6 +90,10 @@ func (s *frameSorter) push(data []byte, offset protocol.ByteCount, doneCb func()
 	startGap := s.gaps[startPos.Chunk][startPos.Index]
 	if end <= startGap.Start {
 		return errDuplicateStreamData
+	}
+	// a frame in the middle of a gap splits it into two gaps
+	if s.numGaps >= maxStreamFrameSorterGaps && start > startGap.Start && end < startGap.End {
+		return errTooManyGaps
 	}
 	endPos := startPos
 	endGap := startGap
@@ -181,10 +189,6 @@ func (s *frameSorter) push(data []byte, offset protocol.ByteCount, doneCb func()
 			doneCb()
 			doneCb = nil
 		}
-	}
-
-	if s.numGaps > maxStreamFrameSorterGaps {
-		return errors.New("too many gaps in received data")
 	}
 
 	s.queue[start] = frameSorterEntry{Data: data, DoneCb: doneCb}

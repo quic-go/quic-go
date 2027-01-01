@@ -54,6 +54,17 @@ func TestCryptoStreamBufferLimit(t *testing.T) {
 	)
 }
 
+func TestCryptoStreamTooManyGaps(t *testing.T) {
+	str := newCryptoStream()
+	for i := range maxStreamFrameSorterGaps {
+		require.NoError(t, str.HandleCryptoFrame(&wire.CryptoFrame{Data: []byte("a"), Offset: protocol.ByteCount(2 * i)}))
+	}
+	require.ErrorIs(t,
+		str.HandleCryptoFrame(&wire.CryptoFrame{Data: []byte("a"), Offset: 2 * maxStreamFrameSorterGaps}),
+		&qerr.TransportError{ErrorCode: qerr.CryptoBufferExceeded},
+	)
+}
+
 func TestCryptoStreamFinishWithQueuedData(t *testing.T) {
 	t.Run("with data at current offset", func(t *testing.T) {
 		str := newCryptoStream()

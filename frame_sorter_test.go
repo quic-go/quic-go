@@ -1361,11 +1361,19 @@ func TestFrameSorterGapHandling(t *testing.T) {
 func TestFrameSorterTooManyGaps(t *testing.T) {
 	s := newFrameSorter()
 	for i := range maxStreamFrameSorterGaps {
-		require.NoError(t, s.Push([]byte("foobar"), protocol.ByteCount(i*7), nil))
+		require.NoError(t, s.Push([]byte("foobar"), protocol.ByteCount(i*8), nil))
 	}
 	require.Equal(t, maxStreamFrameSorterGaps, s.numGaps)
-	err := s.Push([]byte("foobar"), protocol.ByteCount(maxStreamFrameSorterGaps*7)+100, nil)
-	require.EqualError(t, err, "too many gaps in received data")
+	cb, tr := getFrameSorterTestCallback(t)
+	require.ErrorIs(t, s.Push([]byte("foobar"), maxStreamFrameSorterGaps*8+100, cb), errTooManyGaps)
+	require.True(t, tr.WasCalled())
+	// frames at the start or the end of a gap don't create a new gap
+	require.NoError(t, s.Push([]byte("f"), 6, nil))
+	require.NoError(t, s.Push([]byte("f"), 15, nil))
+	require.Equal(t, maxStreamFrameSorterGaps, s.numGaps)
+	// the same frame can be added once a gap is filled
+	require.NoError(t, s.Push([]byte("f"), 7, nil))
+	require.NoError(t, s.Push([]byte("foobar"), maxStreamFrameSorterGaps*8+100, nil))
 }
 
 // n 2-byte frames, each after a 2-byte gap, and then a frame that starts in the first gap

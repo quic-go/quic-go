@@ -13,6 +13,7 @@ type ReceivedPacketHandler struct {
 	initialPackets   *receivedPacketTracker
 	handshakePackets *receivedPacketTracker
 	appDataPackets   appDataReceivedPacketTracker
+	ignoredPackets   receivedPacketHistory // 1-RTT packets that are not acknowledged, only used to detect duplicates
 
 	lowest1RTTPacket protocol.PacketNumber
 }
@@ -22,6 +23,7 @@ func NewReceivedPacketHandler(logger utils.Logger) *ReceivedPacketHandler {
 		initialPackets:   newReceivedPacketTracker(),
 		handshakePackets: newReceivedPacketTracker(),
 		appDataPackets:   *newAppDataReceivedPacketTracker(logger),
+		ignoredPackets:   *newReceivedPacketHistory(),
 		lowest1RTTPacket: protocol.InvalidPacketNumber,
 	}
 }
@@ -56,6 +58,11 @@ func (h *ReceivedPacketHandler) ReceivedPacket(
 	default:
 		panic(fmt.Sprintf("received packet with unknown encryption level: %s", encLevel))
 	}
+}
+
+// IgnorePacket registers a 1-RTT packet that will not be acknowledged, so that duplicates of it are detected.
+func (h *ReceivedPacketHandler) IgnorePacket(pn protocol.PacketNumber) {
+	h.ignoredPackets.ReceivedPacket(pn)
 }
 
 func (h *ReceivedPacketHandler) IgnorePacketsBelow(pn protocol.PacketNumber) {
@@ -121,7 +128,7 @@ func (h *ReceivedPacketHandler) IsPotentiallyDuplicate(pn protocol.PacketNumber,
 			return h.handshakePackets.IsPotentiallyDuplicate(pn)
 		}
 	case protocol.PacketNumberSpaceAppData:
-		return h.appDataPackets.IsPotentiallyDuplicate(pn)
+		return h.appDataPackets.IsPotentiallyDuplicate(pn) || h.ignoredPackets.IsPotentiallyDuplicate(pn)
 	}
 	panic("unexpected packet number space")
 }

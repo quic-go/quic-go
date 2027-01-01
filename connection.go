@@ -1306,6 +1306,25 @@ func (c *Conn) handleShortHeaderPacket(
 		}
 	}
 	isNonProbing, pathChallenge, err := c.handleUnpackedShortHeaderPacket(destConnID, pn, data, p.ecn, p.rcvTime, log)
+	if errors.Is(err, errTooManyGaps) {
+		c.logger.Debugf("Dropping packet %d: %s", pn, err)
+		// since the packet is not acknowledged, the peer will send the data again
+		c.receivedPacketHandler.IgnorePacket(pn)
+		// don't keep the connection alive if the peer only sends packets that we have to ignore
+		c.keepAlivePingSent = true
+		if c.qlogger != nil {
+			c.qlogger.RecordEvent(qlog.PacketDropped{
+				Header: qlog.PacketHeader{
+					PacketType:   qlog.PacketType1RTT,
+					PacketNumber: pn,
+				},
+				Raw:                     qlog.RawInfo{Length: int(p.Size()), PayloadLength: len(data)},
+				DatagramPayloadChecksum: datagramPayloadChecksum,
+				Trigger:                 qlog.PacketDropTooManyGaps,
+			})
+		}
+		return true, nil // the frames before the STREAM frame were handled
+	}
 	if err != nil {
 		return false, err
 	}

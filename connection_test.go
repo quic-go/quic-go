@@ -907,6 +907,50 @@ func TestConnectionUnpackCoalescedPacket(t *testing.T) {
 	)
 }
 
+func TestConnectionIgnorePacketsWithTooManyGaps(t *testing.T) {
+	mockCtrl := gomock.NewController(t)
+	unpacker := NewMockUnpacker(mockCtrl)
+	var eventRecorder events.Recorder
+	tc := newServerTestConnection(t,
+		mockCtrl,
+		&Config{KeepAlivePeriod: time.Second},
+		false,
+		connectionOptUnpacker(unpacker),
+		connectionOptTracer(&eventRecorder),
+	)
+	tc.conn.peerParams.Store(&wire.TransportParameters{})
+	// every other byte is missing
+	for i := range maxStreamFrameSorterGaps {
+		f := &wire.StreamFrame{Offset: protocol.ByteCount(2 * i), Data: []byte("a")}
+		require.NoError(t, tc.conn.streamsMap.HandleStreamFrame(f, monotime.Now()))
+	}
+
+	f := &wire.StreamFrame{Offset: 2 * maxStreamFrameSorterGaps, Data: []byte("a"), DataLenPresent: true}
+	data, err := f.Append(nil, protocol.Version1)
+	require.NoError(t, err)
+	data = append(data, 1) // PING
+	unpacker.EXPECT().UnpackShortHeader(gomock.Any(), gomock.Any()).Return(protocol.PacketNumber(11), protocol.PacketNumberLen2, protocol.KeyPhaseZero, data, nil)
+	packet := getShortHeaderPacket(t, tc.remoteAddr, tc.srcConnID, 11, nil)
+	wasProcessed, err := tc.conn.handleOnePacket(packet, 0, activePathID)
+	require.NoError(t, err)
+	require.True(t, wasProcessed)
+	require.True(t, tc.receivedPacketHandler().IsPotentiallyDuplicate(11, protocol.PacketNumberSpaceAppData))
+	require.Nil(t, tc.receivedPacketHandler().GetAckFrame(protocol.Encryption1RTT, monotime.Now(), false))
+	require.Zero(t, tc.conn.nextKeepAliveTime())
+
+	evs := eventRecorder.Events(qlog.PacketReceived{}, qlog.PacketDropped{})
+	require.Len(t, evs, 2)
+	require.IsType(t, qlog.PacketReceived{}, evs[0])
+	require.Equal(t,
+		qlog.PacketDropped{
+			Header:  qlog.PacketHeader{PacketType: qlog.PacketType1RTT, PacketNumber: 11},
+			Raw:     qlog.RawInfo{Length: int(packet.Size()), PayloadLength: len(data)},
+			Trigger: qlog.PacketDropTooManyGaps,
+		},
+		evs[1],
+	)
+}
+
 func TestConnectionUnpackFailuresFatal(t *testing.T) {
 	t.Run("other errors", func(t *testing.T) {
 		require.ErrorIs(t,

@@ -55,7 +55,11 @@ func (s *baseCryptoStream) HandleCryptoFrame(f *wire.CryptoFrame) error {
 		return nil
 	}
 	s.highestOffset = max(s.highestOffset, highestOffset)
-	return s.queue.Push(f.Data, f.Offset, nil)
+	if err := s.queue.Push(f.Data, f.Offset, nil); err != nil {
+		// RFC 9000, Section 7.5 doesn't allow ignoring packets whose CRYPTO frames can't be buffered
+		return &qerr.TransportError{ErrorCode: qerr.CryptoBufferExceeded, ErrorMessage: err.Error()}
+	}
+	return nil
 }
 
 // GetCryptoData retrieves data that was received in CRYPTO frames

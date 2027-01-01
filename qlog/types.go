@@ -270,6 +270,8 @@ const (
 	PacketDropUnexpectedVersion PacketDropReason = "unexpected_version"
 	// PacketDropDuplicate is used when a duplicate packet is received
 	PacketDropDuplicate PacketDropReason = "duplicate"
+	// PacketDropTooManyGaps is used when a packet would create too many gaps in the received stream data
+	PacketDropTooManyGaps PacketDropReason = "too_many_gaps"
 )
 
 // trigger returns the packet_dropped trigger defined by the qlog draft.
@@ -284,7 +286,7 @@ func (r PacketDropReason) trigger() string {
 		return "invalid"
 	case PacketDropPayloadDecryptError:
 		return "decryption_failure"
-	case PacketDropDOSPrevention:
+	case PacketDropDOSPrevention, PacketDropTooManyGaps:
 		return "rejected"
 	case PacketDropUnsupportedVersion:
 		return "unsupported"

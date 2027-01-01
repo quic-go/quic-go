@@ -150,4 +150,9 @@ func TestPacketDuplicateDetection(t *testing.T) {
 	require.False(t, handler.IsPotentiallyDuplicate(4, protocol.PacketNumberSpaceAppData))
 	require.NoError(t, handler.ReceivedPacket(4, protocol.ECNNon, protocol.Encryption1RTT, sendTime, true))
 	require.True(t, handler.IsPotentiallyDuplicate(4, protocol.PacketNumberSpaceAppData))
+
+	// ignored packets are not acknowledged
+	handler.IgnorePacket(5)
+	require.True(t, handler.IsPotentiallyDuplicate(5, protocol.PacketNumberSpaceAppData))
+	require.Equal(t, protocol.PacketNumber(4), handler.GetAckFrame(protocol.Encryption1RTT, sendTime, false).LargestAcked())
 }

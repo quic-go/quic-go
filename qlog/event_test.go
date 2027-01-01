@@ -758,6 +758,8 @@ func TestPacketDropped(t *testing.T) {
 		"trigger": "rejected",
 		"details": {"reason": "dos_prevention"}
 	}`, ev)
+
+	require.Equal(t, "rejected", PacketDropTooManyGaps.trigger())
 }
 
 func TestUDPDatagramDropped(t *testing.T) {
