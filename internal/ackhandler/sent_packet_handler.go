@@ -457,7 +457,8 @@ func (h *sentPacketHandler) receivedAck(ack *wire.AckFrame, encLevel protocol.En
 
 	// Servers complete address validation when a Handshake packet is received.
 	// An ACK in a 1-RTT packet might only acknowledge 0-RTT packets, which don't validate our address.
-	if h.perspective == protocol.PerspectiveClient && !h.peerCompletedAddressValidation && encLevel == protocol.EncryptionHandshake {
+	if h.perspective == protocol.PerspectiveClient && !h.peerCompletedAddressValidation &&
+		encLevel == protocol.EncryptionHandshake {
 		h.peerCompletedAddressValidation = true
 		h.logger.Debugf("Peer doesn't await address validation any longer.")
 		// Make sure that the timer is reset, even if this ACK doesn't acknowledge any (ack-eliciting) packets.
