@@ -28,7 +28,7 @@ func testCryptoStreamManager(t *testing.T, encLevel protocol.EncryptionLevel) {
 	require.NoError(t, csm.HandleCryptoFrame(&wire.CryptoFrame{Data: []byte("bar"), Offset: 3}, encLevel))
 	var data []byte
 	for {
-		b := csm.GetCryptoData(encLevel)
+		b, _ := csm.GetCryptoData(encLevel)
 		if len(b) == 0 {
 			break
 		}
@@ -60,7 +60,8 @@ func testCryptoStreamManagerFinishEncryptionLevel(t *testing.T, encLevel protoco
 	require.NoError(t, csm.HandleCryptoFrame(&wire.CryptoFrame{Data: []byte("foo")}, encLevel))
 	require.ErrorContains(t, csm.Finish(encLevel), "encryption level changed, but crypto stream has more data to read")
 
-	require.Equal(t, []byte("foo"), csm.GetCryptoData(encLevel))
+	data, _ := csm.GetCryptoData(encLevel)
+	require.Equal(t, []byte("foo"), data)
 	require.NoError(t, csm.Finish(encLevel))
 }
 

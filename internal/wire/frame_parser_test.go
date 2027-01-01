@@ -746,6 +746,7 @@ func parseFrames(tb testing.TB, parser *FrameParser, data []byte, frames ...Fram
 			if frame.Offset != cf.Offset || !bytes.Equal(frame.Data, cf.Data) {
 				tb.Fatalf("CRYPTO frame does not match: %v vs %v", f, cf)
 			}
+			frame.PutBack()
 		case FrameTypePing:
 			_ = f.(*PingFrame)
 		case FrameTypeResetStream:
