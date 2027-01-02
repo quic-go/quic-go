@@ -3,6 +3,7 @@ package quic
 import (
 	rand "crypto/rand"
 	"fmt"
+	"maps"
 	"math"
 	mrand "math/rand/v2"
 	"slices"
@@ -102,10 +103,16 @@ func TestFrameSorterGapHandling(t *testing.T) {
 	}
 
 	checkQueue := func(t *testing.T, s *frameSorter, m map[protocol.ByteCount][]byte) {
-		require.Len(t, s.queue, len(m))
+		queue := maps.Clone(s.queue)
+		pos := s.readPos
+		for entry := range s.inOrder.All() {
+			queue[pos] = entry
+			pos += protocol.ByteCount(len(entry.Data))
+		}
+		require.Len(t, queue, len(m))
 		for offset, data := range m {
-			require.Contains(t, s.queue, offset)
-			require.Equal(t, data, s.queue[offset].Data)
+			require.Contains(t, queue, offset)
+			require.Equal(t, data, queue[offset].Data)
 		}
 	}
 
@@ -1507,40 +1514,49 @@ func testFrameSorterRandomized(t *testing.T, dataLen protocol.ByteCount, injectD
 
 func TestFrameSorterPeek(t *testing.T) {
 	s := newFrameSorter()
-	require.NoError(t, s.Peek(1337, []byte{})) // empty peek is a no-op
-	require.ErrorIs(t, s.Peek(0, []byte{0, 1, 2, 3, 4}), errTooLittleData)
+	require.NoError(t, s.Peek([]byte{})) // empty peek is a no-op
+	require.ErrorIs(t, s.Peek([]byte{0, 1, 2, 3, 4}), errTooLittleData)
 
 	require.NoError(t, s.Push([]byte("foobar"), 0, nil))
 
 	// peek partial frame
 	p := make([]byte, 3)
-	require.NoError(t, s.Peek(0, p))
+	require.NoError(t, s.Peek(p))
 	require.Equal(t, []byte("foo"), p)
 	// peek entire frame
 	p = make([]byte, 6)
-	require.NoError(t, s.Peek(0, p))
+	require.NoError(t, s.Peek(p))
 	require.Equal(t, []byte("foobar"), p)
 	// peek more than available
 	p = make([]byte, 10)
-	require.ErrorIs(t, s.Peek(0, p), errTooLittleData)
-	// peek at offset where no entry exists
-	p = make([]byte, 3)
-	require.ErrorIs(t, s.Peek(3, p), errTooLittleData)
+	require.ErrorIs(t, s.Peek(p), errTooLittleData)
 
 	// peek across multiple frames
 	s.Push([]byte("baz"), 6, nil)
 	p = make([]byte, 9)
-	require.NoError(t, s.Peek(0, p))
+	require.NoError(t, s.Peek(p))
 	require.Equal(t, []byte("foobarbaz"), p)
-	// peek starting from second frame
-	p = make([]byte, 3)
-	require.NoError(t, s.Peek(6, p))
-	require.Equal(t, []byte("baz"), p)
 
 	// peeking across gaps doesn't work
 	s.Push([]byte("qux"), 10, nil)
 	p = make([]byte, 10)
-	require.ErrorIs(t, s.Peek(0, p), errTooLittleData)
+	require.ErrorIs(t, s.Peek(p), errTooLittleData)
+	// peek across a closed gap
+	s.Push([]byte("!"), 9, nil)
+	p = make([]byte, 13)
+	require.NoError(t, s.Peek(p))
+	require.Equal(t, []byte("foobarbaz!qux"), p)
+
+	// peek starting from second frame
+	s.Pop()
+	p = make([]byte, 3)
+	require.NoError(t, s.Peek(p))
+	require.Equal(t, []byte("baz"), p)
+	for _, data := range []string{"baz", "!", "qux"} {
+		_, popped, _ := s.Pop()
+		require.Equal(t, []byte(data), popped)
+	}
+	require.False(t, s.HasMoreData())
 }
 
 func FuzzFrameSorter(f *testing.F) {
@@ -1613,7 +1629,7 @@ func FuzzFrameSorter(f *testing.F) {
 			case opPop:
 				readPos = frameSorterFuzzPop(t, s, streamData, received, readPos)
 			case opPeek:
-				frameSorterFuzzPeek(t, s, streamData, received, readPos, offset, length)
+				frameSorterFuzzPeek(t, s, streamData, received, readPos, length)
 			}
 		}
 
@@ -1665,25 +1681,21 @@ func frameSorterFuzzPop(t *testing.T, s *frameSorter, streamData []byte, receive
 	return end
 }
 
-func frameSorterFuzzPeek(t *testing.T, s *frameSorter, streamData []byte, received []bool, readPos protocol.ByteCount, offset, length int) {
+func frameSorterFuzzPeek(t *testing.T, s *frameSorter, streamData []byte, received []bool, readPos protocol.ByteCount, length int) {
 	t.Helper()
 
 	p := make([]byte, length)
-	err := s.Peek(protocol.ByteCount(offset), p)
-
-	// Peek only supports peeking from offsets where a frame starts. The model only
-	// knows that frame boundaries are guaranteed at readPos, so when peeking from
-	// there with enough consecutive received data, Peek must succeed.
-	if length > 0 && protocol.ByteCount(offset) == readPos {
-		nextGap := slices.Index(received[offset:], false)
-		if nextGap == -1 || nextGap >= length {
-			require.NoError(t, err)
-		}
+	err := s.Peek(p)
+	available := slices.Index(received[readPos:], false)
+	if available == -1 {
+		available = len(received) - int(readPos)
 	}
-	if err != nil {
+	if length > available {
+		require.ErrorIs(t, err, errTooLittleData)
 		return
 	}
-	require.Equal(t, streamData[offset:offset+length], p)
+	require.NoError(t, err)
+	require.Equal(t, streamData[readPos:int(readPos)+length], p)
 }
 
 // The maximum number of gaps in the benchmarks, including the last gap, which ends at protocol.MaxByteCount.
@@ -1691,18 +1703,27 @@ var frameSorterBenchmarkGaps = []int{10, 100, 1000, maxStreamFrameSorterGaps}
 
 // Frames arrive in order. This is the common case.
 func BenchmarkFrameSorterInOrder(b *testing.B) {
-	b.ReportAllocs()
 	const frameSize protocol.ByteCount = 1200
-	data := make([]byte, frameSize)
-	s := newFrameSorter()
 
-	var offset protocol.ByteCount
-	for b.Loop() {
-		if err := s.Push(data, offset, nil); err != nil {
-			b.Fatal(err)
-		}
-		s.Pop()
-		offset += frameSize
+	for _, queued := range []int{0, 100, 5000} {
+		b.Run(fmt.Sprintf("queued=%d", queued), func(b *testing.B) {
+			b.ReportAllocs()
+			data := make([]byte, frameSize)
+			s := newFrameSorter()
+			var offset protocol.ByteCount
+			for range queued {
+				require.NoError(b, s.Push(data, offset, nil))
+				offset += frameSize
+			}
+
+			for b.Loop() {
+				if err := s.Push(data, offset, nil); err != nil {
+					b.Fatal(err)
+				}
+				s.Pop()
+				offset += frameSize
+			}
+		})
 	}
 }
 

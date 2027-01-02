@@ -331,10 +331,9 @@ func (s *ReceiveStream) peekImpl(b []byte) (int, error) {
 				return len(b), nil
 			}
 
-			offset := s.readPos + protocol.ByteCount(availableInCurrentFrame)
 			// First peek, then copy.
 			// This avoids copying data if there's not enough data in the queue.
-			if err := s.frameQueue.Peek(offset, b[availableInCurrentFrame:]); err == nil {
+			if err := s.frameQueue.Peek(b[availableInCurrentFrame:]); err == nil {
 				copy(b[:availableInCurrentFrame], s.currentFrame[s.readPosInFrame:])
 				return len(b), nil
 			}
@@ -350,7 +349,7 @@ func (s *ReceiveStream) peekImpl(b []byte) (int, error) {
 				total := int(s.reliableSize - s.readPos)
 				needed := total - availableInCurrentFrame
 				// only return once all available data is contiguous
-				if needed <= 0 || s.frameQueue.Peek(offset, b[availableInCurrentFrame:total]) == nil {
+				if needed <= 0 || s.frameQueue.Peek(b[availableInCurrentFrame:total]) == nil {
 					copy(b[:availableInCurrentFrame], s.currentFrame[s.readPosInFrame:])
 					return total, s.cancelErr
 				}
@@ -362,7 +361,7 @@ func (s *ReceiveStream) peekImpl(b []byte) (int, error) {
 				total := int(s.finalOffset - s.readPos)
 				needed := total - availableInCurrentFrame
 				// only return once all available data is contiguous
-				if needed <= 0 || s.frameQueue.Peek(offset, b[availableInCurrentFrame:total]) == nil {
+				if needed <= 0 || s.frameQueue.Peek(b[availableInCurrentFrame:total]) == nil {
 					copy(b[:availableInCurrentFrame], s.currentFrame[s.readPosInFrame:])
 					return total, io.EOF
 				}
