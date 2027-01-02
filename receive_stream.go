@@ -32,6 +32,7 @@ type ReceiveStream struct {
 	currentFrameIsLast bool // is the currentFrame the last frame on this stream
 
 	queuedStopSending   bool
+	stopSendingInFlight bool
 	queuedMaxStreamData bool
 
 	// Set once we read the io.EOF or the cancellation error.
@@ -154,6 +155,10 @@ func (s *ReceiveStream) isNewlyCompleted() bool {
 	// We're done with the stream if it was cancelled locally...
 	if s.cancelledLocally {
 		s.flowController.Abandon()
+		// ... and no STOP_SENDING frame is needed or in flight
+		if s.stopSendingInFlight || (s.queuedStopSending && !s.isRemoteCancellationEffective()) {
+			return false
+		}
 		s.completed = true
 		return true
 	}
@@ -569,6 +574,7 @@ func (s *ReceiveStream) getControlFrame(maxLen protocol.ByteCount, now monotime.
 			return ackhandler.Frame{}, false, true
 		}
 		s.queuedStopSending = false
+		s.stopSendingInFlight = true
 		return ackhandler.Frame{Frame: f, Handler: (*receiveStreamStopSendingHandler)(s)}, true, s.queuedMaxStreamData
 	}
 
@@ -619,12 +625,28 @@ type receiveStreamStopSendingHandler ReceiveStream
 
 var _ ackhandler.FrameHandler = &receiveStreamStopSendingHandler{}
 
-func (s *receiveStreamStopSendingHandler) OnAcked(wire.Frame) {}
+func (s *receiveStreamStopSendingHandler) OnAcked(wire.Frame) {
+	s.mutex.Lock()
+	s.stopSendingInFlight = false
+	completed := (*ReceiveStream)(s).isNewlyCompleted()
+	s.mutex.Unlock()
+
+	if completed {
+		s.sender.onStreamCompleted(s.streamID)
+	}
+}
 
 func (s *receiveStreamStopSendingHandler) OnLost(wire.Frame) {
 	s.mutex.Lock()
+	s.stopSendingInFlight = false
 	s.queuedStopSending = !(*ReceiveStream)(s).allDataReceived()
+	completed := (*ReceiveStream)(s).isNewlyCompleted()
 	s.mutex.Unlock()
+
+	if completed {
+		s.sender.onStreamCompleted(s.streamID)
+		return
+	}
 	s.sender.onHasStreamControlFrame(s.streamID, (*ReceiveStream)(s))
 }
 
