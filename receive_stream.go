@@ -254,6 +254,7 @@ func (s *ReceiveStream) readImpl(p []byte) (hasStreamWindowUpdate bool, hasConnW
 
 		if s.isRemoteCancellationEffective() {
 			s.flowController.Abandon()
+			hasConnWindowUpdate = true
 		}
 
 		if s.readPosInFrame >= len(s.currentFrame) && s.currentFrameIsLast {

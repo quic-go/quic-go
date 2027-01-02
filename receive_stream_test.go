@@ -1138,6 +1138,7 @@ func TestReceiveStreamResetStreamAtAfterReadOffset(t *testing.T) {
 	require.Equal(t, []byte("ob"), b)
 	require.True(t, mockCtrl.Satisfied())
 	mockSender.EXPECT().onStreamCompleted(protocol.StreamID(42))
+	mockSender.EXPECT().onHasConnectionData()
 	n, err = str.Read(b)
 	require.ErrorIs(t, err, &StreamError{StreamID: 42, ErrorCode: 1337, Remote: true})
 	require.Equal(t, 2, n)
