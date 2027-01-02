@@ -817,6 +817,7 @@ func TestReceiveStreamCancelReadAbandonsUnreadData(t *testing.T) {
 	require.Zero(t, connFC.GetWindowUpdate(now))
 
 	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
+	mockSender.EXPECT().onHasConnectionData()
 	mockSender.EXPECT().onStreamCompleted(streamID)
 	str.CancelRead(1337)
 	require.True(t, mockCtrl.Satisfied())
@@ -854,6 +855,7 @@ func testReceiveStreamCancelReadAfterFIN(t *testing.T, finRead bool) {
 	// if the FIN was received, but not read yet, a STOP_SENDING frame is queued
 	if !finRead {
 		mockSender.EXPECT().onHasStreamControlFrame(str.StreamID(), str)
+		mockSender.EXPECT().onHasConnectionData()
 	}
 	str.CancelRead(1337)
 	f, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
@@ -1203,6 +1205,21 @@ func TestReceiveStreamResetStreamAtAfterResetStream(t *testing.T) {
 	require.Zero(t, n)
 }
 
+func TestReceiveStreamResetStreamAtAfterCancelRead(t *testing.T) {
+	connFC := newConnectionFlowController(6, protocol.MaxByteCount, nil, utils.NewRTTStats(), utils.DefaultLogger)
+	fc := newStreamFlowController(42, connFC, protocol.MaxByteCount, protocol.MaxByteCount, 0, utils.NewRTTStats(), utils.DefaultLogger)
+	mockSender := NewMockStreamSender(gomock.NewController(t))
+	str := newReceiveStream(42, mockSender, fc)
+
+	mockSender.EXPECT().onHasStreamControlFrame(protocol.StreamID(42), str)
+	str.CancelRead(1337)
+	mockSender.EXPECT().onStreamCompleted(protocol.StreamID(42))
+	now := monotime.Now()
+	require.NoError(t, str.handleResetStreamFrame(&wire.ResetStreamFrame{StreamID: 42, FinalSize: 6, ReliableSize: 3}, now))
+	// the connection gets the flow control credit for the unread data back
+	require.NotZero(t, connFC.GetWindowUpdate(now))
+}
+
 func TestReceiveStreamCancelReadAfterResetStreamAt(t *testing.T) {
 	t.Run("Read", func(t *testing.T) {
 		testReceiveStreamCancelReadAfterResetStreamAt(t, (*ReceiveStream).Read)
@@ -1228,6 +1245,7 @@ func testReceiveStreamCancelReadAfterResetStreamAt(t *testing.T, read func(*Rece
 		}()
 		synctest.Wait()
 
+		mockSender.EXPECT().onHasConnectionData()
 		mockSender.EXPECT().onStreamCompleted(protocol.StreamID(42))
 		str.CancelRead(1234)
 		require.ErrorIs(t, <-errChan, &StreamError{StreamID: 42, ErrorCode: 1337, Remote: true})
