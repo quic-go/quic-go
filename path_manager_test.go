@@ -443,9 +443,55 @@ func TestPathManagerAmplificationLimit(t *testing.T) {
 	now = now.Add(pathTimeout) // paths can now be evicted
 	require.Equal(t, 1200, handlePacket(4, 30, nil))
 	require.Equal(t, 90, handlePacket(5, 30, nil))
+	// the path MTU is validated even if the budget is used up
+	pm.HandlePathResponseFrame(&wire.PathResponseFrame{Data: challenges[5]})
+	require.Equal(t, 1200, handlePacket(5, 30, nil))
 	// switching to a path doesn't refund the budget used on other paths
 	pm.SwitchToPath(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 3})
 	require.Equal(t, 90, handlePacket(6, 30, nil))
+}
+
+func TestPathManagerMTUValidation(t *testing.T) {
+	pm := newPathManager(
+		func(pathID) (protocol.ConnectionID, bool) { return protocol.ConnectionID{}, true },
+		func(pathID) {},
+		utils.DefaultLogger,
+	)
+	now := monotime.Now()
+	// Every path is probed with two 1200 byte packets, and then with a smaller one.
+	// Another 1200 byte packet is only sent if the client answers the PATH_CHALLENGE in the smaller one.
+	for _, tc := range []struct{ answered, mtuProbeSize int }{{2, 1200}, {1, 0}, {0, 0}} {
+		addr := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: tc.answered}
+		pm.GetOrCreatePath(addr, now)
+		var challenges []*wire.PathChallengeFrame
+		handlePacket := func() (probeSize int, shouldSwitch bool) {
+			_, frames, size, shouldSwitch := pm.HandlePacket(addr, now, 30, nil, true)
+			for _, f := range frames {
+				challenges = append(challenges, f.Frame.(*wire.PathChallengeFrame))
+			}
+			return int(size), shouldSwitch
+		}
+		handleResponse := func(i int) {
+			pm.HandlePathResponseFrame(&wire.PathResponseFrame{Data: challenges[i].Data})
+		}
+		for _, expected := range []int{1200, 1200, 90} {
+			now = now.Add(time.Second)
+			size, _ := handlePacket()
+			require.Equal(t, expected, size)
+		}
+
+		handleResponse(tc.answered)
+		size, shouldSwitch := handlePacket()
+		require.Equal(t, tc.mtuProbeSize, size)
+		require.True(t, shouldSwitch)
+		// the path isn't probed again, even if a late or repeated PATH_RESPONSE is received
+		handleResponse(2)
+		now = now.Add(time.Second)
+		size, _ = handlePacket()
+		require.Zero(t, size)
+		// this doesn't refund the budget again
+		handleResponse(len(challenges) - 1)
+	}
 }
 
 type mockAddr struct {
