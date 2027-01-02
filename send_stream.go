@@ -456,13 +456,14 @@ func (s *SendStream) popNewStreamFrameForPacket(maxBytes protocol.ByteCount, v p
 		hasMoreData = false
 	}
 	var blocked *wire.StreamDataBlockedFrame
-	if f.DataLen() > 0 {
+	if f.DataLen() > 0 && (s.resetErr == nil || s.writeOffset < reliableOffset) {
 		blocked = s.maybeGetBlockedFrame()
 	}
 	// After a reset, the RESET_STREAM_AT frame carries the Final Size.
 	f.Fin = s.finishedWriting && s.resetErr == nil && s.dataForWriting == nil && s.nextFrame == nil && !s.finSent
 	if f.Fin {
 		s.finSent = true
+		blocked = nil
 	}
 	return f, blocked, hasMoreData
 }
