@@ -120,6 +120,7 @@ type baseServer struct {
 	stopAccepting chan struct{}
 	closeErr      error
 	running       chan struct{} // closed as soon as run() returns
+	sendQueueDone chan struct{} // closed as soon as runSendQueue() returns
 
 	versionNegotiationQueue chan receivedPacket
 	invalidTokenQueue       chan rejectedPacket
@@ -282,6 +283,7 @@ func newServer(
 		errorChan:                 make(chan struct{}),
 		stopAccepting:             make(chan struct{}),
 		running:                   make(chan struct{}),
+		sendQueueDone:             make(chan struct{}),
 		receivedPackets:           make(chan receivedPacket, protocol.MaxServerUnprocessedPackets),
 		versionNegotiationQueue:   make(chan receivedPacket, 4),
 		invalidTokenQueue:         make(chan rejectedPacket, 4),
@@ -323,6 +325,8 @@ func (s *baseServer) run() {
 }
 
 func (s *baseServer) runSendQueue() {
+	defer close(s.sendQueueDone)
+
 	for {
 		select {
 		case <-s.running:
@@ -373,12 +377,14 @@ func (s *baseServer) close(e error, transportClose bool) {
 	s.closeMx.Lock()
 	if s.closeErr != nil {
 		s.closeMx.Unlock()
+		<-s.sendQueueDone
 		return
 	}
 	s.closeErr = e
 	close(s.errorChan)
 	<-s.running
 	s.closeMx.Unlock()
+	<-s.sendQueueDone
 
 	if !transportClose {
 		s.onClose()

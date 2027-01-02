@@ -477,7 +477,7 @@ func (t *Transport) Close() error {
 	// avoid race condition if the transport is currently being initialized
 	t.init(false)
 
-	t.close(nil)
+	closed := t.close(nil)
 	if t.createdConn {
 		if err := t.Conn.Close(); err != nil {
 			return err
@@ -488,6 +488,9 @@ func (t *Transport) Close() error {
 	}
 	if t.listening != nil {
 		<-t.listening // wait until listening returns
+	}
+	if closed && t.Tracer != nil {
+		t.Tracer.Close()
 	}
 	return nil
 }
@@ -506,12 +509,14 @@ func (t *Transport) closeServer() {
 	}
 }
 
-func (t *Transport) close(e error) {
+// close closes the server and all connections.
+// It returns false if the transport was already closed.
+func (t *Transport) close(e error) bool {
 	t.mutex.Lock()
 
 	if t.closeErr != nil {
 		t.mutex.Unlock()
-		return
+		return false
 	}
 
 	e = &errTransportClosed{err: e}
@@ -531,10 +536,7 @@ func (t *Transport) close(e error) {
 	}
 	t.mutex.Unlock() // closing connections requires releasing transport mutex
 	wg.Wait()
-
-	if t.Tracer != nil {
-		t.Tracer.Close()
-	}
+	return true
 }
 
 func (t *Transport) listen(conn udp.Conn) {
@@ -559,7 +561,9 @@ func (t *Transport) listen(conn udp.Conn) {
 			if udp.IsRecvMsgSizeErr(err) {
 				continue
 			}
-			t.close(err)
+			if t.close(err) && t.Tracer != nil {
+				t.Tracer.Close()
+			}
 			return
 		}
 		t.handlePacket(receivedPacket{
