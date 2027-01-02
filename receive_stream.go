@@ -1,7 +1,6 @@
 package quic
 
 import (
-	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -117,10 +116,20 @@ func (s *ReceiveStream) Read(p []byte) (int, error) {
 	s.readMutex.Lock()
 	defer s.readMutex.Unlock()
 
+	var buf [32]frameSorterEntry // enough to read 32 KiB of full-size frames without allocating
 	s.mutex.Lock()
-	queuedStreamWindowUpdate, queuedConnWindowUpdate, n, err := s.readImpl(p)
+	chunks, queuedStreamWindowUpdate, queuedConnWindowUpdate, err := s.readImpl(buf[:0], len(p))
 	completed := s.isNewlyCompleted()
 	s.mutex.Unlock()
+
+	// copy without holding the mutex, so that the connection can handle new frames in the meantime
+	var n int
+	for _, chunk := range chunks {
+		n += copy(p[n:], chunk.Data)
+		if chunk.DoneCb != nil {
+			chunk.DoneCb()
+		}
+	}
 
 	if completed {
 		s.sender.onStreamCompleted(s.streamID)
@@ -164,110 +173,115 @@ func (s *ReceiveStream) isNewlyCompleted() bool {
 	return false
 }
 
-func (s *ReceiveStream) readImpl(p []byte) (hasStreamWindowUpdate bool, hasConnWindowUpdate bool, _ int, _ error) {
+// readImpl waits for data, and takes up to maxLen bytes from the stream.
+// It does all the bookkeeping, but leaves copying the data and releasing the frames to the caller.
+func (s *ReceiveStream) readImpl(chunks []frameSorterEntry, maxLen int) (_ []frameSorterEntry, hasStreamWindowUpdate, hasConnWindowUpdate bool, _ error) {
 	if s.currentFrameIsLast && s.currentFrame == nil {
 		s.errorRead = true
-		return false, false, 0, io.EOF
+		return nil, false, false, io.EOF
 	}
 	if s.cancelledLocally || s.isRemoteCancellationEffective() {
 		s.errorRead = true
-		return false, false, 0, s.cancelErr
+		return nil, false, false, s.cancelErr
 	}
 	if s.closeForShutdownErr != nil {
-		return false, false, 0, s.closeForShutdownErr
+		return nil, false, false, s.closeForShutdownErr
+	}
+	if maxLen == 0 {
+		return nil, false, false, nil
 	}
 
-	var bytesRead int
+	if s.currentFrame == nil {
+		s.dequeueNextFrame()
+	}
 	var deadlineTimer *time.Timer
-	for bytesRead < len(p) {
-		if s.currentFrame == nil || s.readPosInFrame >= len(s.currentFrame) {
-			s.dequeueNextFrame()
-		}
-		if s.currentFrame == nil && bytesRead > 0 {
-			return hasStreamWindowUpdate, hasConnWindowUpdate, bytesRead, s.closeForShutdownErr
-		}
-
-		for {
-			// Stop waiting on errors
-			if s.cancelledLocally || s.isRemoteCancellationEffective() {
-				s.errorRead = true
-				return hasStreamWindowUpdate, hasConnWindowUpdate, bytesRead, s.cancelErr
-			}
-			if s.closeForShutdownErr != nil {
-				return hasStreamWindowUpdate, hasConnWindowUpdate, bytesRead, s.closeForShutdownErr
-			}
-
-			deadline := s.deadline
-			if !deadline.IsZero() && !monotime.Now().Before(deadline) {
-				return hasStreamWindowUpdate, hasConnWindowUpdate, bytesRead, errDeadline
-			}
-
-			if s.currentFrame != nil || s.currentFrameIsLast {
-				break
-			}
-
-			s.mutex.Unlock()
-			if deadline.IsZero() {
-				<-s.readChan
-			} else {
-				if deadlineTimer == nil {
-					deadlineTimer = time.NewTimer(monotime.Until(deadline))
-					defer deadlineTimer.Stop()
-				} else {
-					deadlineTimer.Reset(monotime.Until(deadline))
-				}
-				select {
-				case <-s.readChan:
-				case <-deadlineTimer.C:
-				}
-			}
-			s.mutex.Lock()
-			s.dequeueNextFrame()
-		}
-
-		if bytesRead > len(p) {
-			return hasStreamWindowUpdate, hasConnWindowUpdate, bytesRead, fmt.Errorf("BUG: bytesRead (%d) > len(p) (%d) in stream.Read", bytesRead, len(p))
-		}
-		if s.readPosInFrame > len(s.currentFrame) {
-			return hasStreamWindowUpdate, hasConnWindowUpdate, bytesRead, fmt.Errorf("BUG: readPosInFrame (%d) > frame.DataLen (%d) in stream.Read", s.readPosInFrame, len(s.currentFrame))
-		}
-		m := copy(p[bytesRead:], s.currentFrame[s.readPosInFrame:])
-
-		// when a RESET_STREAM was received, the flow controller was already
-		// informed about the final offset for this stream
-		if !s.isRemoteCancellationEffective() {
-			hasStream, hasConn := s.flowController.AddBytesRead(protocol.ByteCount(m))
-			if hasStream {
-				s.queuedMaxStreamData = true
-				hasStreamWindowUpdate = true
-			}
-			if hasConn {
-				hasConnWindowUpdate = true
-			}
-		}
-
-		s.readPosInFrame += m
-		s.readPos += protocol.ByteCount(m)
-		bytesRead += m
-
-		if s.isRemoteCancellationEffective() {
-			s.flowController.Abandon()
-		}
-
-		if s.readPosInFrame >= len(s.currentFrame) && s.currentFrameIsLast {
-			s.currentFrame = nil
-			if s.currentFrameDone != nil {
-				s.currentFrameDone()
-			}
+	for {
+		// Stop waiting on errors
+		if s.cancelledLocally || s.isRemoteCancellationEffective() {
 			s.errorRead = true
-			return hasStreamWindowUpdate, hasConnWindowUpdate, bytesRead, io.EOF
+			return nil, false, false, s.cancelErr
+		}
+		if s.closeForShutdownErr != nil {
+			return nil, false, false, s.closeForShutdownErr
+		}
+
+		deadline := s.deadline
+		if !deadline.IsZero() && !monotime.Now().Before(deadline) {
+			return nil, false, false, errDeadline
+		}
+
+		if s.currentFrame != nil || s.currentFrameIsLast {
+			break
+		}
+
+		s.mutex.Unlock()
+		if deadline.IsZero() {
+			<-s.readChan
+		} else {
+			if deadlineTimer == nil {
+				deadlineTimer = time.NewTimer(monotime.Until(deadline))
+				defer deadlineTimer.Stop()
+			} else {
+				deadlineTimer.Reset(monotime.Until(deadline))
+			}
+			select {
+			case <-s.readChan:
+			case <-deadlineTimer.C:
+			}
+		}
+		s.mutex.Lock()
+		s.dequeueNextFrame()
+	}
+
+	startPos := s.readPos
+	chunks, err := s.takeData(chunks, maxLen)
+	hasStreamWindowUpdate, hasConnWindowUpdate = s.flowController.AddBytesRead(s.readPos - startPos)
+	if hasStreamWindowUpdate {
+		s.queuedMaxStreamData = true
+	}
+	if s.isRemoteCancellationEffective() {
+		s.flowController.Abandon()
+	}
+	return chunks, hasStreamWindowUpdate, hasConnWindowUpdate, err
+}
+
+// takeData appends up to maxLen bytes of consecutive stream data to chunks, without copying the data.
+func (s *ReceiveStream) takeData(chunks []frameSorterEntry, maxLen int) ([]frameSorterEntry, error) {
+	for {
+		data := s.currentFrame[s.readPosInFrame:]
+		data = data[:min(len(data), maxLen)]
+		s.readPosInFrame += len(data)
+		s.readPos += protocol.ByteCount(len(data))
+		maxLen -= len(data)
+
+		if s.readPosInFrame < len(s.currentFrame) {
+			chunks = append(chunks, frameSorterEntry{Data: data})
+			break
+		}
+		// all data of this frame was taken, the caller releases it after copying
+		chunks = append(chunks, frameSorterEntry{Data: data, DoneCb: s.currentFrameDone})
+		s.currentFrame = nil
+		s.currentFrameDone = nil
+		if s.currentFrameIsLast {
+			s.errorRead = true
+			return chunks, io.EOF
+		}
+		if maxLen == 0 {
+			break
+		}
+		s.dequeueNextFrame()
+		if s.currentFrame == nil {
+			return chunks, nil
+		}
+		if s.isRemoteCancellationEffective() {
+			break
 		}
 	}
 	if s.isRemoteCancellationEffective() {
 		s.errorRead = true
-		return hasStreamWindowUpdate, hasConnWindowUpdate, bytesRead, s.cancelErr
+		return chunks, s.cancelErr
 	}
-	return hasStreamWindowUpdate, hasConnWindowUpdate, bytesRead, nil
+	return chunks, nil
 }
 
 // isRemoteCancellationEffective returns whether the stream was cancelled remotely
@@ -397,10 +411,6 @@ func (s *ReceiveStream) peekImpl(b []byte) (int, error) {
 
 func (s *ReceiveStream) dequeueNextFrame() {
 	var offset protocol.ByteCount
-	// We're done with the last frame. Release the buffer.
-	if s.currentFrameDone != nil {
-		s.currentFrameDone()
-	}
 	offset, s.currentFrame, s.currentFrameDone = s.frameQueue.Pop()
 	s.currentFrameIsLast = offset+protocol.ByteCount(len(s.currentFrame)) >= s.finalOffset && !s.cancelledRemotely
 	s.readPosInFrame = 0
