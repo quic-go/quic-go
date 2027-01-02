@@ -159,6 +159,7 @@ func (s *ReceiveStream) isNewlyCompleted() bool {
 	// ... or if the error (either io.EOF or the reset error) was read
 	if s.errorRead {
 		s.completed = true
+		s.frameQueue.Close()
 		return true
 	}
 	return false
@@ -436,6 +437,7 @@ func (s *ReceiveStream) cancelReadImpl(errorCode qerr.StreamErrorCode) (queuedNe
 		return false
 	}
 	s.cancelledLocally = true
+	s.frameQueue.Close()
 	if s.errorRead || s.cancelledRemotely {
 		// Read or Peek might be waiting for data up to the reliable size
 		s.signalRead()
@@ -474,9 +476,6 @@ func (s *ReceiveStream) handleStreamFrameImpl(frame *wire.StreamFrame, now monot
 	}
 	if frame.Fin {
 		s.finalOffset = maxOffset
-	}
-	if s.cancelledLocally {
-		return nil
 	}
 	if err := s.frameQueue.Push(frame.Data, frame.Offset, frame.PutBack); err != nil {
 		return err
@@ -521,6 +520,7 @@ func (s *ReceiveStream) handleResetStreamFrameImpl(frame *wire.ResetStreamFrame,
 	if s.readPos >= s.reliableSize {
 		// calling Abandon multiple times is a no-op
 		s.flowController.Abandon()
+		s.frameQueue.Close()
 	}
 	// ignore duplicate RESET_STREAM frames for this stream (after checking their final offset)
 	if s.cancelledRemotely {

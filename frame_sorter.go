@@ -74,7 +74,7 @@ func (s *frameSorter) Push(data []byte, offset protocol.ByteCount, doneCb func()
 }
 
 func (s *frameSorter) push(data []byte, offset protocol.ByteCount, doneCb func()) error {
-	if len(data) == 0 {
+	if len(data) == 0 || s.queue == nil {
 		return errDuplicateStreamData
 	}
 
@@ -319,6 +319,16 @@ func (s *frameSorter) Pop() (protocol.ByteCount, []byte, func()) {
 		panic("frame sorter BUG: read position higher than a gap")
 	}
 	return offset, entry.Data, entry.DoneCb
+}
+
+// Close drops all queued data. Data pushed afterwards is ignored.
+func (s *frameSorter) Close() {
+	for _, entry := range s.queue {
+		if entry.DoneCb != nil {
+			entry.DoneCb()
+		}
+	}
+	s.queue = nil
 }
 
 // ReadPos returns the offset of the next byte that will be popped.

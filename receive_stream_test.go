@@ -820,6 +820,7 @@ func TestReceiveStreamCancelReadAbandonsUnreadData(t *testing.T) {
 	mockSender.EXPECT().onStreamCompleted(streamID)
 	str.CancelRead(1337)
 	require.True(t, mockCtrl.Satisfied())
+	require.False(t, str.frameQueue.HasMoreData())
 
 	// CancelRead completes the receive side once the final offset is known.
 	// Completion abandons the unread stream data, which returns connection-level
@@ -898,8 +899,10 @@ func TestReceiveStreamResetAbandonsUnreadData(t *testing.T) {
 	str := newReceiveStream(streamID, mockSender, fc)
 
 	now := monotime.Now()
+	require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Data: []byte("foo")}, now))
 	require.Zero(t, connFC.GetWindowUpdate(now))
 	require.NoError(t, str.handleResetStreamFrame(&wire.ResetStreamFrame{StreamID: streamID, ErrorCode: 1234, FinalSize: 6}, now))
+	require.False(t, str.frameQueue.HasMoreData())
 
 	// A RESET_STREAM with no reliable data abandons the unread final size.
 	// That returns connection-level flow-control credit and makes a connection

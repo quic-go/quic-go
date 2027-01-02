@@ -88,6 +88,21 @@ func TestFrameSorterSimpleCases(t *testing.T) {
 	require.False(t, s.HasMoreData())
 }
 
+func TestFrameSorterClose(t *testing.T) {
+	s := newFrameSorter()
+	cb1, t1 := getFrameSorterTestCallback(t)
+	require.NoError(t, s.Push([]byte("foo"), 0, cb1))
+	require.NoError(t, s.Push([]byte("baz"), 6, nil))
+	s.Close()
+	require.False(t, s.HasMoreData())
+	require.True(t, t1.WasCalled())
+
+	cb2, t2 := getFrameSorterTestCallback(t)
+	require.NoError(t, s.Push([]byte("bar"), 3, cb2))
+	require.False(t, s.HasMoreData())
+	require.True(t, t2.WasCalled())
+}
+
 // Usually, it's not a good idea to test the implementation details.
 // However, we need to make sure that the frame sorter handles gaps correctly,
 // in particular when overlapping stream data is received.
