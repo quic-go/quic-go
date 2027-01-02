@@ -170,6 +170,38 @@ func testSentPacketHandlerSendAndAcknowledge(t *testing.T, encLevel protocol.Enc
 	require.ErrorContains(t, err, "received ACK for an unsent packet")
 }
 
+func TestSentPacketHandlerDoesNotRetainStreamFrames(t *testing.T) {
+	sph := NewSentPacketHandler(
+		0,
+		1200,
+		utils.NewRTTStats(),
+		&utils.ConnectionStats{},
+		false,
+		false,
+		congestion.AlgorithmNewReno,
+		nil,
+		protocol.PerspectiveClient,
+		nil,
+		utils.DefaultLogger,
+	)
+
+	var acked []protocol.StreamID
+	handler := &customFrameHandler{onAcked: func(f wire.Frame) { acked = append(acked, f.(*wire.StreamFrame).StreamID) }}
+	var pns []protocol.PacketNumber
+	streamFrames := make([]StreamFrame, 1) // reused for both packets
+	now := monotime.Now()
+	for _, id := range []protocol.StreamID{4, 8} {
+		pn := sph.PopPacketNumber(protocol.PacketNumberSpaceAppData)
+		pns = append(pns, pn)
+		streamFrames[0] = StreamFrame{Frame: &wire.StreamFrame{StreamID: id}, Handler: handler}
+		sph.SentPacket(now, pn, protocol.InvalidPacketNumber, streamFrames, nil, protocol.Encryption1RTT, protocol.ECNNon, 1200, false, false)
+		require.Zero(t, streamFrames[0])
+	}
+	_, err := sph.ReceivedAck(&wire.AckFrame{AckRanges: ackRanges(pns...)}, protocol.Encryption1RTT, now)
+	require.NoError(t, err)
+	require.Equal(t, []protocol.StreamID{4, 8}, acked)
+}
+
 func TestSentPacketHandlerAcknowledgeSkippedPacket(t *testing.T) {
 	sph := NewSentPacketHandler(
 		0,

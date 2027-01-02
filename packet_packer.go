@@ -148,6 +148,8 @@ type packetPacker struct {
 	datagramQueue *datagramQueue
 	rand          rand.Rand
 
+	streamFrames []ackhandler.StreamFrame // reused for every packet
+
 	numNonAckElicitingAcks int
 	qlogger                qlogwriter.Recorder
 }
@@ -730,7 +732,8 @@ func (p *packetPacker) composeNextPacket(
 	if hasData {
 		var lengthAdded protocol.ByteCount
 		startLen := len(pl.frames)
-		pl.frames, pl.streamFrames, lengthAdded = p.framer.AppendStreamFrames(pl.frames, pl.streamFrames, maxPayloadSize-pl.length, v)
+		pl.frames, pl.streamFrames, lengthAdded = p.framer.AppendStreamFrames(pl.frames, p.streamFrames[:0], maxPayloadSize-pl.length, v)
+		p.streamFrames = pl.streamFrames
 		pl.length += lengthAdded
 		// Move STREAM_DATA_BLOCKED and DATA_BLOCKED frames in front of the DATAGRAM frames,
 		// such that the DATAGRAM frames remain the last frames.

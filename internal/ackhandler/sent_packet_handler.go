@@ -339,7 +339,8 @@ func (h *sentPacketHandler) SentPacket(
 	p.Length = size
 	p.Frames = frames
 	p.LargestAcked = largestAcked
-	p.StreamFrames = streamFrames
+	p.StreamFrames = append(p.StreamFrames, streamFrames...)
+	clear(streamFrames) // the caller keeps the slice, but must not keep the frames alive
 	p.IsPathMTUProbePacket = isPathMTUProbePacket
 	p.IsPathProbePacket = isPathProbePacket
 	isAckEliciting := p.IsAckEliciting()
