@@ -159,7 +159,7 @@ func (s *ReceiveStream) isNewlyCompleted() bool {
 	// ... or if the error (either io.EOF or the reset error) was read
 	if s.errorRead {
 		s.completed = true
-		s.frameQueue.Close() // a MAX_STREAM_DATA frame might still be in flight
+		s.frameQueue.Close()
 		return true
 	}
 	return false
