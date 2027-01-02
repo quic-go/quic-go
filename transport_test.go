@@ -528,12 +528,6 @@ func TestTransportSetTLSConfigServerName(t *testing.T) {
 		host     string
 	}{
 		{
-			name:     "uses the value from the config",
-			expected: "foo.bar",
-			conf:     &tls.Config{ServerName: "foo.bar"},
-			host:     "baz.foo",
-		},
-		{
 			name:     "uses the hostname",
 			expected: "golang.org",
 			conf:     &tls.Config{},
@@ -593,6 +587,7 @@ func testTransportDial(t *testing.T, early bool) {
 		conn.run = func() error { <-blockRun; return errors.New("done") }
 		defer close(blockRun)
 
+		tlsConf := &tls.Config{ServerName: "quic-go.net"}
 		newClientConnection = func(
 			_ context.Context,
 			_ sendConn,
@@ -602,7 +597,7 @@ func testTransportDial(t *testing.T, early bool) {
 			_ ConnectionIDGenerator,
 			_ *statelessResetter,
 			_ *Config,
-			_ *tls.Config,
+			c *tls.Config,
 			_ protocol.PacketNumber,
 			_ bool,
 			_ bool,
@@ -610,6 +605,7 @@ func testTransportDial(t *testing.T, early bool) {
 			_ utils.Logger,
 			_ protocol.Version,
 		) *wrappedConn {
+			assert.Same(t, tlsConf, c) // the config isn't cloned if the ServerName is set
 			return &wrappedConn{testHooks: conn}
 		}
 
@@ -621,9 +617,9 @@ func testTransportDial(t *testing.T, early bool) {
 		go func() {
 			var err error
 			if early {
-				_, err = tr.DialEarly(context.Background(), nil, &tls.Config{}, nil)
+				_, err = tr.DialEarly(context.Background(), nil, tlsConf, nil)
 			} else {
-				_, err = tr.Dial(context.Background(), nil, &tls.Config{}, nil)
+				_, err = tr.Dial(context.Background(), nil, tlsConf, nil)
 			}
 			errChan <- err
 		}()

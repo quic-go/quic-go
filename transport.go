@@ -271,8 +271,10 @@ func (t *Transport) dial(ctx context.Context, addr net.Addr, host string, tlsCon
 		return nil, err
 	}
 	conf = populateConfig(conf)
-	tlsConf = tlsConf.Clone()
-	setTLSConfigServerName(tlsConf, addr, host)
+	if tlsConf.ServerName == "" {
+		tlsConf = tlsConf.Clone()
+		setTLSConfigServerName(tlsConf, addr, host)
+	}
 	return t.doDial(ctx,
 		newSendConn(t.conn, addr, udp.PacketInfo{}, utils.DefaultLogger),
 		tlsConf,
@@ -775,11 +777,8 @@ func (t *Transport) ReadNonQUICPacket(ctx context.Context, b []byte) (int, net.A
 	}
 }
 
+// setTLSConfigServerName infers the ServerName from the host we're connecting to
 func setTLSConfigServerName(tlsConf *tls.Config, addr net.Addr, host string) {
-	// If no ServerName is set, infer the ServerName from the host we're connecting to.
-	if tlsConf.ServerName != "" {
-		return
-	}
 	if host == "" {
 		if udpAddr, ok := addr.(*net.UDPAddr); ok {
 			tlsConf.ServerName = udpAddr.IP.String()
