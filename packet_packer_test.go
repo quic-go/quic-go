@@ -1196,6 +1196,7 @@ func TestPackPathProbePacket(t *testing.T) {
 			{Frame: &wire.PathChallengeFrame{Data: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}}},
 			{Frame: &wire.PathResponseFrame{Data: [8]byte{8, 7, 6, 5, 4, 3, 2, 1}}},
 		},
+		100,
 		protocol.Version1,
 	)
 	require.NoError(t, err)
@@ -1207,7 +1208,7 @@ func TestPackPathProbePacket(t *testing.T) {
 	frames := []wire.Frame{p.Frames[0].Frame, p.Frames[1].Frame}
 	require.Contains(t, frames, &wire.PathChallengeFrame{Data: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}})
 	require.Contains(t, frames, &wire.PathResponseFrame{Data: [8]byte{8, 7, 6, 5, 4, 3, 2, 1}})
-	require.Len(t, buf.Data, protocol.MinInitialPacketSize)
+	require.Len(t, buf.Data, 100)
 	require.True(t, p.IsPathProbePacket)
 	require.False(t, p.IsPathMTUProbePacket)
 }

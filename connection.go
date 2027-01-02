@@ -1318,9 +1318,9 @@ func (c *Conn) handleShortHeaderPacket(
 	if !checkPath {
 		return true, nil
 	}
-	destConnID, frames, shouldSwitchPath := c.pathManager.HandlePacket(p.remoteAddr, p.rcvTime, pathChallenge, isNonProbing)
+	destConnID, frames, probeSize, shouldSwitchPath := c.pathManager.HandlePacket(p.remoteAddr, p.rcvTime, p.Size(), pathChallenge, isNonProbing)
 	if len(frames) > 0 {
-		probe, buf, err := c.packer.PackPathProbePacket(destConnID, frames, c.version)
+		probe, buf, err := c.packer.PackPathProbePacket(destConnID, frames, probeSize, c.version)
 		if err != nil {
 			return true, err
 		}
@@ -2186,7 +2186,7 @@ func (c *Conn) handlePathChallengeFrame(f *wire.PathChallengeFrame, path pathID,
 	if !ok {
 		return nil
 	}
-	probe, buf, err := c.packer.PackPathProbePacket(connID, []ackhandler.Frame{{Frame: resp, Handler: emptyHandler{}}}, c.version)
+	probe, buf, err := c.packer.PackPathProbePacket(connID, []ackhandler.Frame{{Frame: resp, Handler: emptyHandler{}}}, protocol.MinInitialPacketSize, c.version)
 	if err != nil {
 		return err
 	}
@@ -2683,7 +2683,7 @@ func (c *Conn) sendPackets(now monotime.Time) error {
 		if pm := c.pathManagerOutgoing.Load(); pm != nil {
 			connID, frame, tr, ok := pm.NextPathToProbe()
 			if ok {
-				probe, buf, err := c.packer.PackPathProbePacket(connID, []ackhandler.Frame{frame}, c.version)
+				probe, buf, err := c.packer.PackPathProbePacket(connID, []ackhandler.Frame{frame}, protocol.MinInitialPacketSize, c.version)
 				if err != nil {
 					return err
 				}

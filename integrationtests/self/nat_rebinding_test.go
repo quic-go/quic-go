@@ -171,5 +171,11 @@ func TestNATRebindingRepeated(t *testing.T) {
 			require.Equal(t, []byte("foobar"), data)
 		}
 		requireConnIDsNotLinkable(t, serverEvents.Events())
+		// all paths were probed with 1200 byte packets, although the client only sent small packets
+		for _, ev := range serverEvents.Events(qlog.PacketSent{}) {
+			if p := ev.(qlog.PacketSent); hasFrame[*qlog.PathChallengeFrame](p.Frames) {
+				require.Equal(t, 1200, p.Raw.Length)
+			}
+		}
 	})
 }

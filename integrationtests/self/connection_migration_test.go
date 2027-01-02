@@ -61,6 +61,7 @@ func TestConnectionMigration(t *testing.T) {
 				switch e := ev.(type) {
 				case qlog.PacketSent:
 					if hasFrame[*qlog.PathChallengeFrame](e.Frames) {
+						require.Equal(t, 1200, e.Raw.Length)
 						tuples = append(tuples, e.Tuple)
 					}
 				case qlog.PacketReceived:
@@ -153,6 +154,7 @@ func TestConnectionMigration(t *testing.T) {
 		var responseTuples []string
 		for _, ev := range clientEvents.Events()[n:] {
 			if e, ok := ev.(qlog.PacketSent); ok && hasFrame[*qlog.PathResponseFrame](e.Frames) {
+				require.Equal(t, 1200, e.Raw.Length)
 				responseTuples = append(responseTuples, e.Tuple)
 			}
 		}
