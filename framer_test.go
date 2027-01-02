@@ -764,8 +764,9 @@ func testFramerRemoveActiveStream(t *testing.T, incremental bool) {
 	str.EXPECT().priority().Return(defaultUrgency, incremental, uint32(0)).AnyTimes()
 	framer.AddActiveStream(id, str)
 	framer.AddStreamWithRetransmission(id, str)
+	framer.AddStreamWithControlFrames(id, NewMockStreamControlFrameGetter(gomock.NewController(t)))
 	require.True(t, framer.HasData())
-	framer.RemoveActiveStream(id) // no calls will be issued to the mock stream
+	framer.RemoveActiveStream(id) // no calls will be issued to the mock streams
 	// we can't assert on framer.HasData here, since it's not removed from the scheduling queue
 	_, frames, _ := framer.AppendStreamFrames(nil, nil, protocol.MaxByteCount, protocol.Version1)
 	require.Empty(t, frames)

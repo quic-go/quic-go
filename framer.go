@@ -531,6 +531,10 @@ func (f *framer) AddStreamWithControlFrames(id protocol.StreamID, str streamCont
 
 // RemoveActiveStream is called when a stream completes.
 func (f *framer) RemoveActiveStream(id protocol.StreamID) {
+	f.controlFrameMutex.Lock()
+	delete(f.streamsWithControlFrames, id)
+	f.controlFrameMutex.Unlock()
+
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 

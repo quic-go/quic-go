@@ -749,22 +749,17 @@ func TestReceiveStreamCancellation(t *testing.T) {
 		require.ErrorIs(t, err, &StreamError{StreamID: 42, ErrorCode: 1234, Remote: false})
 		require.True(t, mockCtrl.Satisfied())
 
-		// receiving the FIN bit has no effect
-		mockSender.EXPECT().onStreamCompleted(protocol.StreamID(42))
-		// receive two of them, to make sure onStreamCompleted is not called twice
+		// receiving the FIN bit has no effect while the STOP_SENDING frame is in flight
 		require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Data: []byte("foobar"), Fin: true}, monotime.Now()))
-		require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Data: []byte("foobar"), Fin: true}, monotime.Now()))
-		require.True(t, mockCtrl.Satisfied())
 
 		// a lost STOP_SENDING frame is retransmitted after the FIN and a RESET_STREAM_AT frame:
 		// the peer still has to deliver the reliable data
 		require.NoError(t, str.handleResetStreamFrame(&wire.ResetStreamFrame{StreamID: 42, ErrorCode: 4321, FinalSize: 6, ReliableSize: 3}, monotime.Now()))
-		mockSender.EXPECT().onHasStreamControlFrame(str.StreamID(), str).Times(2)
+		mockSender.EXPECT().onHasStreamControlFrame(str.StreamID(), str)
 		f.Handler.OnLost(f.Frame)
 		f, ok, _ = str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 		require.True(t, ok)
 		require.Equal(t, &wire.StopSendingFrame{StreamID: 42, ErrorCode: 1234}, f.Frame)
-		f.Handler.OnLost(f.Frame)
 
 		// receiving a RESET_STREAM frame after CancelRead has no effect
 		require.NoError(t, str.handleResetStreamFrame(&wire.ResetStreamFrame{StreamID: 42, ErrorCode: 4321, FinalSize: 6}, monotime.Now()))
@@ -772,9 +767,13 @@ func TestReceiveStreamCancellation(t *testing.T) {
 		require.Zero(t, n)
 		require.ErrorIs(t, err, &StreamError{StreamID: 42, ErrorCode: 1234, Remote: false})
 
-		// ... but the queued STOP_SENDING frame is not sent anymore
+		// ... but a lost STOP_SENDING frame is not sent anymore, and completes the stream
+		mockSender.EXPECT().onStreamCompleted(protocol.StreamID(42))
+		f.Handler.OnLost(f.Frame)
 		_, ok, _ = str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 		require.False(t, ok)
+		// onStreamCompleted is not called twice
+		require.NoError(t, str.handleResetStreamFrame(&wire.ResetStreamFrame{StreamID: 42, ErrorCode: 4321, FinalSize: 6}, monotime.Now()))
 	})
 }
 
@@ -799,15 +798,13 @@ func TestReceiveStreamCancelReadBeforeCloseForShutdown(t *testing.T) {
 func TestReceiveStreamStopSendingLostAfterFIN(t *testing.T) {
 	mockSender := NewMockStreamSender(gomock.NewController(t))
 	str := newReceiveStream(42, mockSender, newTestStreamFlowController(42))
-	mockSender.EXPECT().onHasStreamControlFrame(str.StreamID(), str).AnyTimes()
+	mockSender.EXPECT().onHasStreamControlFrame(str.StreamID(), str)
 	str.CancelRead(1234)
 	f, _, _ := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
-	mockSender.EXPECT().onStreamCompleted(str.StreamID())
 	require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Fin: true}, monotime.Now()))
 	// the frame is not sent again, since all data was received
+	mockSender.EXPECT().onStreamCompleted(str.StreamID())
 	f.Handler.OnLost(f.Frame)
-	_, ok, _ := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
-	require.False(t, ok)
 }
 
 func TestReceiveStreamCancelReadAbandonsUnreadData(t *testing.T) {
@@ -827,19 +824,22 @@ func TestReceiveStreamCancelReadAbandonsUnreadData(t *testing.T) {
 	str := newReceiveStream(streamID, mockSender, fc)
 
 	now := monotime.Now()
-	require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Data: []byte("foobar"), Fin: true}, now))
+	require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Offset: 3, Data: []byte("bar"), Fin: true}, now))
 	require.Zero(t, connFC.GetWindowUpdate(now))
 
-	mockSender.EXPECT().onHasConnectionData()
-	mockSender.EXPECT().onStreamCompleted(streamID)
+	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
 	str.CancelRead(1337)
 	require.True(t, mockCtrl.Satisfied())
 	require.False(t, str.frameQueue.HasMoreData())
 
-	// CancelRead completes the receive side once the final offset is known.
-	// Completion abandons the unread stream data, which returns connection-level
-	// flow-control credit and makes a connection window update available.
+	// the connection gets its flow control credit back before STOP_SENDING is acknowledged
 	require.NotZero(t, connFC.GetWindowUpdate(now))
+
+	// ... but the stream is only completed afterwards
+	f, ok, _ := str.getControlFrame(protocol.MaxByteCount, now, protocol.Version1)
+	require.True(t, ok)
+	mockSender.EXPECT().onStreamCompleted(streamID)
+	f.Handler.OnAcked(f.Frame)
 }
 
 func TestReceiveStreamCancelReadAfterFIN(t *testing.T) {
@@ -1219,7 +1219,6 @@ func TestReceiveStreamResetStreamAtAfterCancelRead(t *testing.T) {
 
 	mockSender.EXPECT().onHasStreamControlFrame(protocol.StreamID(42), str)
 	str.CancelRead(1337)
-	mockSender.EXPECT().onStreamCompleted(protocol.StreamID(42))
 	now := monotime.Now()
 	require.NoError(t, str.handleResetStreamFrame(&wire.ResetStreamFrame{StreamID: 42, FinalSize: 6, ReliableSize: 3}, now))
 	// the connection gets the flow control credit for the unread data back
