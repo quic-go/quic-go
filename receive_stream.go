@@ -444,10 +444,11 @@ func (s *ReceiveStream) cancelReadImpl(errorCode qerr.StreamErrorCode) (queuedNe
 		s.signalRead()
 		return false
 	}
-	s.queuedStopSending = true
+	// STOP_SENDING is not needed once all data was received
+	s.queuedStopSending = !s.allDataReceived()
 	s.cancelErr = &StreamError{StreamID: s.streamID, ErrorCode: errorCode, Remote: false}
 	s.signalRead()
-	return true
+	return s.queuedStopSending
 }
 
 func (s *ReceiveStream) handleStreamFrame(frame *wire.StreamFrame, now monotime.Time) error {
@@ -622,7 +623,7 @@ func (s *receiveStreamStopSendingHandler) OnAcked(wire.Frame) {}
 
 func (s *receiveStreamStopSendingHandler) OnLost(wire.Frame) {
 	s.mutex.Lock()
-	s.queuedStopSending = true
+	s.queuedStopSending = !(*ReceiveStream)(s).allDataReceived()
 	s.mutex.Unlock()
 	s.sender.onHasStreamControlFrame(s.streamID, (*ReceiveStream)(s))
 }
