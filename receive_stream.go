@@ -153,6 +153,7 @@ func (s *ReceiveStream) isNewlyCompleted() bool {
 	}
 	// We're done with the stream if it was cancelled locally...
 	if s.cancelledLocally {
+		s.flowController.Abandon()
 		s.completed = true
 		return true
 	}
@@ -253,6 +254,7 @@ func (s *ReceiveStream) readImpl(p []byte) (hasStreamWindowUpdate bool, hasConnW
 
 		if s.isRemoteCancellationEffective() {
 			s.flowController.Abandon()
+			hasConnWindowUpdate = true
 		}
 
 		if s.readPosInFrame >= len(s.currentFrame) && s.currentFrameIsLast {
@@ -424,7 +426,7 @@ func (s *ReceiveStream) CancelRead(errorCode StreamErrorCode) {
 		s.sender.onHasStreamControlFrame(s.streamID, s)
 	}
 	if completed {
-		s.flowController.Abandon()
+		s.sender.onHasConnectionData() // the abandoned data might allow sending a MAX_DATA frame
 		s.sender.onStreamCompleted(s.streamID)
 	}
 }
@@ -457,7 +459,6 @@ func (s *ReceiveStream) handleStreamFrame(frame *wire.StreamFrame, now monotime.
 	s.mutex.Unlock()
 
 	if completed {
-		s.flowController.Abandon()
 		s.sender.onStreamCompleted(s.streamID)
 	}
 	if callback != nil {
