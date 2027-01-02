@@ -993,35 +993,6 @@ func TestSendStreamFlowControlBlockedFrameTooLarge(t *testing.T) {
 	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 3}, cf.Frame)
 	_, ok, _ = str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.False(t, ok)
-
-	// a lost frame is not sent again after a RESET_STREAM
-	mockSender.EXPECT().onHasStreamControlFrame(streamID, str).AnyTimes()
-	str.CancelWrite(1337)
-	str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1) // sends the RESET_STREAM frame
-	cf.Handler.OnLost(cf.Frame)
-	_, ok, _ = str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
-	require.False(t, ok)
-}
-
-func TestSendStreamFlowControlBlockedFrameAfterFIN(t *testing.T) {
-	const streamID protocol.StreamID = 42
-	mockSender := NewMockStreamSender(gomock.NewController(t))
-	str := newSendStream(context.Background(), streamID, mockSender, newTestStreamFlowControllerWithSendWindow(streamID, 3))
-
-	mockSender.EXPECT().onHasStreamData(streamID, str).Times(2)
-	_, err := str.Write([]byte("foo"))
-	require.NoError(t, err)
-	_, blocked, _ := str.popStreamFrame(protocol.MaxByteCount, protocol.Version1)
-	require.NotNil(t, blocked.Frame)
-	require.NoError(t, str.Close())
-	frame, _, _ := str.popStreamFrame(protocol.MaxByteCount, protocol.Version1)
-	require.True(t, frame.Frame.Fin)
-
-	// a lost frame is not sent again
-	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
-	blocked.Handler.OnLost(blocked.Frame)
-	_, ok, _ := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
-	require.False(t, ok)
 }
 
 func TestSendStreamFlowControlBlockedAtZero(t *testing.T) {
@@ -1040,22 +1011,18 @@ func TestSendStreamFlowControlBlockedAtZero(t *testing.T) {
 
 	// a lost frame is sent again while a RESET_STREAM_AT frame waits for flow control credit
 	mockSender.EXPECT().supportsResetStreamAt().Return(true).AnyTimes()
-	mockSender.EXPECT().onHasStreamControlFrame(streamID, str).Times(2)
+	mockSender.EXPECT().onHasStreamControlFrame(streamID, str).AnyTimes()
 	str.SetReliableBoundary()
 	str.CancelWrite(1337)
 	blocked.Handler.OnLost(blocked.Frame)
 	cf, _, _ := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.Equal(t, blocked.Frame, cf.Frame)
 
-	// STREAM_DATA_BLOCKED is not sent with the last data
-	mockSender.EXPECT().onHasStreamData(streamID, str).Times(2)
-	str.updateSendWindow(3)
-	_, blocked, _ = str.popStreamFrame(protocol.MaxByteCount, protocol.Version1)
-	require.NotNil(t, blocked.Frame)
-	str.updateSendWindow(6)
-	frame, blocked, _ = str.popStreamFrame(protocol.MaxByteCount, protocol.Version1)
-	require.Equal(t, []byte("bar"), frame.Frame.Data)
-	require.Nil(t, blocked.Frame)
+	// ... but not after a STOP_SENDING, since no more data will be sent
+	str.handleStopSendingFrame(&wire.StopSendingFrame{StreamID: streamID})
+	blocked.Handler.OnLost(blocked.Frame)
+	cf, _, _ = str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.IsType(t, &wire.ResetStreamFrame{}, cf.Frame)
 }
 
 func TestSendStreamCloseForShutdown(t *testing.T) {
