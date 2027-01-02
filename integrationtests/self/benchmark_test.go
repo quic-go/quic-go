@@ -153,7 +153,9 @@ func benchmarkTransfer(b *testing.B, data []byte) {
 
 // BenchmarkIdleConnection measures the heap memory used by an idle connection (average of client and server).
 func BenchmarkIdleConnection(b *testing.B) {
-	ln, err := quic.Listen(newUDPConnLocalhost(b), tlsConfig, nil)
+	// prevents connections from timing out during long benchmark runs
+	conf := &quic.Config{MaxIdleTimeout: time.Hour}
+	ln, err := quic.Listen(newUDPConnLocalhost(b), tlsConfig, conf)
 	require.NoError(b, err)
 	defer ln.Close()
 	tr := &quic.Transport{Conn: newUDPConnLocalhost(b)}
@@ -162,7 +164,7 @@ func BenchmarkIdleConnection(b *testing.B) {
 	var conns []*quic.Conn
 	before := liveHeap()
 	for b.Loop() {
-		client, err := tr.Dial(context.Background(), ln.Addr(), tlsClientConfig, nil)
+		client, err := tr.Dial(context.Background(), ln.Addr(), tlsClientConfig, conf)
 		require.NoError(b, err)
 		server, err := ln.Accept(context.Background())
 		require.NoError(b, err)
