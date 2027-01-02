@@ -796,6 +796,20 @@ func TestReceiveStreamCancelReadBeforeCloseForShutdown(t *testing.T) {
 	})
 }
 
+func TestReceiveStreamStopSendingLostAfterFIN(t *testing.T) {
+	mockSender := NewMockStreamSender(gomock.NewController(t))
+	str := newReceiveStream(42, mockSender, newTestStreamFlowController(42))
+	mockSender.EXPECT().onHasStreamControlFrame(str.StreamID(), str).AnyTimes()
+	str.CancelRead(1234)
+	f, _, _ := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	mockSender.EXPECT().onStreamCompleted(str.StreamID())
+	require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Fin: true}, monotime.Now()))
+	// the frame is not sent again, since all data was received
+	f.Handler.OnLost(f.Frame)
+	_, ok, _ := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.False(t, ok)
+}
+
 func TestReceiveStreamCancelReadAbandonsUnreadData(t *testing.T) {
 	const streamID protocol.StreamID = 42
 	mockCtrl := gomock.NewController(t)
@@ -816,7 +830,6 @@ func TestReceiveStreamCancelReadAbandonsUnreadData(t *testing.T) {
 	require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Data: []byte("foobar"), Fin: true}, now))
 	require.Zero(t, connFC.GetWindowUpdate(now))
 
-	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
 	mockSender.EXPECT().onHasConnectionData()
 	mockSender.EXPECT().onStreamCompleted(streamID)
 	str.CancelRead(1337)
@@ -852,22 +865,14 @@ func testReceiveStreamCancelReadAfterFIN(t *testing.T, finRead bool) {
 		require.Equal(t, 6, n)
 	}
 
-	// if the FIN was received, but not read yet, a STOP_SENDING frame is queued
+	// no STOP_SENDING frame is queued, since all data was received
 	if !finRead {
-		mockSender.EXPECT().onHasStreamControlFrame(str.StreamID(), str)
-		mockSender.EXPECT().onHasConnectionData()
+		mockSender.EXPECT().onHasConnectionData() // the connection gets its flow control credit back
 	}
 	str.CancelRead(1337)
-	f, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
-	// if the EOF was already read, no STOP_SENDING frame is queued
-	if finRead {
-		require.False(t, ok)
-		require.False(t, hasMore)
-	} else {
-		require.True(t, ok)
-		require.Equal(t, &wire.StopSendingFrame{StreamID: 42, ErrorCode: 1337}, f.Frame)
-		require.False(t, hasMore)
-	}
+	_, ok, hasMore := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.False(t, ok)
+	require.False(t, hasMore)
 
 	// Read returns the error...
 	n, err := str.Read([]byte{0})
