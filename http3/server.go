@@ -537,6 +537,9 @@ func (s *Server) handleConn(conn *quic.Conn) error {
 	if err != nil {
 		return err
 	}
+	// accepted streams might only be handled after the connection was closed
+	hconn.addQlogProducer()
+	defer hconn.removeQlogProducer()
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -545,7 +548,7 @@ func (s *Server) handleConn(conn *quic.Conn) error {
 			if err != nil {
 				return
 			}
-			go hconn.HandleUnidirectionalStream(str)
+			wg.Go(func() { hconn.HandleUnidirectionalStream(str) })
 		}
 	})
 

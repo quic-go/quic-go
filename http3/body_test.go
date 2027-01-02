@@ -43,6 +43,7 @@ func TestResponseBodyUnreadTrailers(t *testing.T) {
 	str.EXPECT().StreamID().Return(quic.StreamID(42)).AnyTimes()
 	str.EXPECT().Read(gomock.Any()).DoAndReturn(buf.Read).AnyTimes()
 	// the trailers are rejected without being read, e.g. because they're too large
+	str.EXPECT().CancelRead(quic.StreamErrorCode(ErrCodeRequestCanceled))
 	rb := newResponseBody(
 		newStream(str, newRawConn(nil, false, 2, nil, nil, nil, nil), nil, nil),
 		3,
@@ -60,6 +61,7 @@ func TestResponseBodyReadError(t *testing.T) {
 	str := NewMockDatagramStream(mockCtrl)
 	str.EXPECT().StreamID().Return(quic.StreamID(42)).AnyTimes()
 	str.EXPECT().Read(gomock.Any()).Return(0, assert.AnError).Times(2)
+	str.EXPECT().CancelRead(quic.StreamErrorCode(ErrCodeRequestCanceled)).Times(2)
 	reqDone := make(chan struct{})
 	rb := newResponseBody(
 		newStream(str, nil, nil, nil),

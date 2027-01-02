@@ -20,7 +20,16 @@ func newGzipReader(body io.ReadCloser) io.ReadCloser {
 	return &gzipReader{body: body}
 }
 
-func (gz *gzipReader) Read(p []byte) (n int, err error) {
+func (gz *gzipReader) Read(p []byte) (int, error) {
+	n, err := gz.read(p)
+	// the rest of the body can't be decompressed
+	if isPermanentReadError(err) {
+		gz.body.Close()
+	}
+	return n, err
+}
+
+func (gz *gzipReader) read(p []byte) (n int, err error) {
 	if gz.zerr != nil {
 		return 0, gz.zerr
 	}

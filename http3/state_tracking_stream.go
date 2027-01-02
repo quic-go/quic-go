@@ -108,8 +108,16 @@ func (s *stateTrackingStream) TryWriteAll(b []byte) error {
 }
 
 func (s *stateTrackingStream) CancelRead(e quic.StreamErrorCode) {
-	s.closeReceive(&quic.StreamError{StreamID: s.StreamID(), ErrorCode: e})
+	// cancel first: closeReceive might close the qlogger, so nothing must be read after that
 	s.Stream.CancelRead(e)
+	s.closeReceive(&quic.StreamError{StreamID: s.StreamID(), ErrorCode: e})
+}
+
+// HasUnreadData reports whether there's data left to read.
+// It must only be called after the connection was closed, otherwise it might block.
+func (s *stateTrackingStream) HasUnreadData() bool {
+	n, err := s.Peek(make([]byte, 1))
+	return n > 0 || errors.Is(err, os.ErrDeadlineExceeded)
 }
 
 func (s *stateTrackingStream) Read(b []byte) (int, error) {

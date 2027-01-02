@@ -37,8 +37,9 @@ type rawConn struct {
 	decoder             *qpack.Decoder
 	maxFieldSectionSize int // the SETTINGS_MAX_FIELD_SECTION_SIZE we send
 
-	streamMx sync.Mutex
-	streams  map[quic.StreamID]*stateTrackingStream
+	streamMx        sync.Mutex
+	streams         map[quic.StreamID]*stateTrackingStream
+	readableStreams map[quic.StreamID]struct{} // streams that can still be read after the connection was closed
 
 	rcvdControlStr      atomic.Bool
 	rcvdQPACKEncoderStr atomic.Bool
@@ -52,7 +53,7 @@ type rawConn struct {
 
 	qlogger          qlogwriter.Recorder
 	qloggerMx        sync.Mutex
-	qloggerProducers int // the open connection, and goroutines and calls that may produce qlog events
+	qloggerProducers int // the open connection, readable streams, and goroutines and calls that may produce qlog events
 }
 
 func newRawConn(
@@ -72,13 +73,14 @@ func newRawConn(
 		maxFieldSectionSize: maxFieldSectionSize,
 		receivedSettings:    make(chan struct{}),
 		streams:             make(map[quic.StreamID]*stateTrackingStream),
+		readableStreams:     make(map[quic.StreamID]struct{}),
 		qlogger:             qlogger,
 		qloggerProducers:    1,
 		onStreamsEmpty:      onStreamsEmpty,
 		controlStrHandler:   controlStrHandler,
 	}
 	if qlogger != nil {
-		context.AfterFunc(quicConn.Context(), c.RemoveQlogProducer)
+		context.AfterFunc(quicConn.Context(), c.handleConnClosed)
 	}
 	return c
 }
@@ -182,7 +184,43 @@ func (c *rawConn) TrackStream(str *quic.Stream) *stateTrackingStream {
 	c.streamMx.Lock()
 	c.streams[str.StreamID()] = hstr
 	c.streamMx.Unlock()
+	// handleConnClosed might have missed this stream
+	if c.conn.Context().Err() != nil {
+		c.addReadableStream(hstr)
+	}
 	return hstr
+}
+
+// handleConnClosed removes the connection as a qlog producer.
+// Streams that were fully received can still be read, so they are producers until they are finished.
+func (c *rawConn) handleConnClosed() {
+	c.streamMx.Lock()
+	streams := maps.Clone(c.streams)
+	c.streamMx.Unlock()
+
+	for _, str := range streams {
+		c.addReadableStream(str)
+	}
+	c.RemoveQlogProducer()
+}
+
+// addReadableStream adds the stream as a qlog producer if it has unread data.
+// It must only be called after the connection was closed.
+func (c *rawConn) addReadableStream(str *stateTrackingStream) {
+	if !str.HasUnreadData() {
+		return
+	}
+
+	c.streamMx.Lock()
+	defer c.streamMx.Unlock()
+
+	id := str.StreamID()
+	_, tracked := c.streams[id]
+	_, added := c.readableStreams[id]
+	if tracked && !added {
+		c.readableStreams[id] = struct{}{}
+		c.AddQlogProducer()
+	}
 }
 
 func (c *rawConn) UpdateStreamPriority(id quic.StreamID, urgency int8, incremental bool) {
@@ -218,6 +256,10 @@ func (c *rawConn) clearStream(id quic.StreamID) {
 	defer c.streamMx.Unlock()
 
 	delete(c.streams, id)
+	if _, ok := c.readableStreams[id]; ok {
+		delete(c.readableStreams, id)
+		c.RemoveQlogProducer()
+	}
 	if len(c.streams) == 0 {
 		c.onStreamsEmpty()
 	}
@@ -237,7 +279,9 @@ func (c *rawConn) CloseWithError(code quic.ApplicationErrorCode, msg string) err
 func (c *rawConn) handleUnidirectionalStream(str *quic.ReceiveStream, isServer bool) {
 	// HTTP/3 handles this stream, so the peer can replace it as soon as it completes.
 	str.ReleaseStreamCredit()
-	c.AddQlogProducer()
+	if !c.AddQlogProducer() {
+		return // the connection was closed
+	}
 	defer c.RemoveQlogProducer()
 
 	streamType, err := quicvarint.Read(quicvarint.NewReader(str))
@@ -417,7 +461,7 @@ func (c *rawConn) WaitForExtendedConnect(ctx context.Context) error {
 	return nil
 }
 
-// AddQlogProducer registers a goroutine or call that may produce qlog events.
+// AddQlogProducer registers a stream, goroutine or call that may produce qlog events.
 // It returns false once the qlogger has been closed.
 func (c *rawConn) AddQlogProducer() bool {
 	c.qloggerMx.Lock()
@@ -432,15 +476,21 @@ func (c *rawConn) AddQlogProducer() bool {
 
 // RemoveQlogProducer closes the qlogger when the last producer is removed.
 func (c *rawConn) RemoveQlogProducer() {
+	if c.ReleaseQlogProducer() {
+		// Closing might block until the trace was written. No producer can be added anymore.
+		go c.qlogger.Close()
+	}
+}
+
+// ReleaseQlogProducer removes a producer.
+// It returns true if this was the last one. The caller must close the qlogger then.
+func (c *rawConn) ReleaseQlogProducer() bool {
 	c.qloggerMx.Lock()
 	defer c.qloggerMx.Unlock()
 
 	if c.qloggerProducers == 0 {
-		return
+		return false
 	}
 	c.qloggerProducers--
-	if c.qloggerProducers == 0 {
-		// Closing might block until the trace was written. No producer can be added anymore.
-		go c.qlogger.Close()
-	}
+	return c.qloggerProducers == 0
 }
