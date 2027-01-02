@@ -174,7 +174,10 @@ func BenchmarkIdleConnection(b *testing.B) {
 		str, err := server.OpenUniStream()
 		require.NoError(b, err)
 		require.NoError(b, str.Close())
-		_, err = client.AcceptUniStream(context.Background())
+		rstr, err := client.AcceptUniStream(context.Background())
+		require.NoError(b, err)
+		// the connection holds on to the stream until it is read to EOF
+		_, err = io.ReadAll(rstr)
 		require.NoError(b, err)
 	}
 	b.ReportMetric(float64(liveHeap()-before)/float64(len(conns)), "live-B/conn")
