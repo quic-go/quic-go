@@ -327,6 +327,9 @@ func (s *SendStream) canBufferStreamFrame() bool {
 func (s *SendStream) popStreamFrame(maxBytes protocol.ByteCount, v protocol.Version) (ackhandler.StreamFrame, ackhandler.Frame, sendState) {
 	s.mutex.Lock()
 	f, blocked, hasMoreData := s.popNewStreamFrameForPacket(maxBytes, v)
+	if s.sentAllData() {
+		blocked = nil
+	}
 	if f != nil {
 		s.numOutstandingFrames++
 		maxBytes -= f.Length(v)
@@ -811,6 +814,9 @@ func (s *SendStream) getControlFrame(maxLen protocol.ByteCount, _ monotime.Time,
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 
+	if s.sentAllData() {
+		s.queuedBlockedFrame = nil
+	}
 	if s.queuedBlockedFrame != nil {
 		if s.queuedBlockedFrame.Length(v) > maxLen {
 			return ackhandler.Frame{}, false, true
@@ -843,6 +849,12 @@ func (s *SendStream) getControlFrame(maxLen protocol.ByteCount, _ monotime.Time,
 	}
 	s.queuedResetStreamFrame = nil
 	return f, true, false
+}
+
+// sentAllData returns whether the FIN was sent, or the stream was reset and all reliable data was sent.
+// STREAM_DATA_BLOCKED must not be sent after a RESET_STREAM (RFC 9000, Section 3.3), and isn't needed after the FIN.
+func (s *SendStream) sentAllData() bool {
+	return s.finSent || (s.resetErr != nil && s.writeOffset >= s.reliableOffset())
 }
 
 func (s *SendStream) reliableOffset() protocol.ByteCount {
