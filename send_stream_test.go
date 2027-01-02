@@ -1557,6 +1557,7 @@ func TestSendStreamRetransmissions(t *testing.T) {
 	// ... and the last frame, which concludes this stream
 	mockSender.EXPECT().onStreamCompleted(streamID)
 	f2.Handler.OnAcked(f2.Frame)
+	str.handleStopSendingFrame(&wire.StopSendingFrame{StreamID: streamID}) // doesn't queue a RESET_STREAM frame
 }
 
 func TestSendStreamRetransmissionFraming(t *testing.T) {

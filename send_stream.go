@@ -779,7 +779,8 @@ func (s *SendStream) handleStopSendingFrame(f *wire.StopSendingFrame) {
 
 	// If the stream was already cancelled (either locally, or due to a previous STOP_SENDING frame),
 	// there's nothing else to do.
-	if s.resetErr != nil && (s.completed || s.reliableOffset() == 0) {
+	// RFC 9000 Section 3.3: RESET_STREAM must not be sent once all data was acknowledged.
+	if s.completed || (s.resetErr != nil && s.reliableOffset() == 0) {
 		s.mutex.Unlock()
 		return
 	}
