@@ -56,7 +56,7 @@ type closePacket struct {
 
 // OOBCapablePacketConn is a connection that allows the reading of ECN bits from the IP header.
 // If the PacketConn passed to the [Transport] satisfies this interface, quic-go will use it.
-// In this case, packets will be read in batches, and [OOBCapablePacketConn.WriteMsgUDP]
+// In this case, packets will be read in batches, and [OOBCapablePacketConn.WriteMsgUDPAddrPort]
 // will be used instead of [net.PacketConn.WriteTo] to write packets.
 type OOBCapablePacketConn = udp.OOBCapablePacketConn
 
@@ -81,7 +81,7 @@ type Transport struct {
 	//
 	// After passing the connection to the Transport, it's invalid to call [net.PacketConn.ReadFrom],
 	// [net.PacketConn.WriteTo], [net.UDPConn.ReadMsgUDP], or
-	// [OOBCapablePacketConn.WriteMsgUDP] on the connection.
+	// [OOBCapablePacketConn.WriteMsgUDPAddrPort] on the connection.
 	Conn net.PacketConn
 
 	// The length of the connection ID in bytes.

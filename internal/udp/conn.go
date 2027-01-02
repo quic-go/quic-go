@@ -4,6 +4,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -51,13 +52,13 @@ type Conn interface {
 }
 
 // OOBCapablePacketConn is a connection that allows the reading of ECN bits from the IP header.
-// In this case, packets will be read in batches, and [OOBCapablePacketConn.WriteMsgUDP]
+// In this case, packets will be read in batches, and [OOBCapablePacketConn.WriteMsgUDPAddrPort]
 // will be used instead of [net.PacketConn.WriteTo] to write packets.
 type OOBCapablePacketConn interface {
 	net.PacketConn
 	SyscallConn() (syscall.RawConn, error)
 	SetReadBuffer(int) error
-	WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (n, oobn int, err error)
+	WriteMsgUDPAddrPort(b, oob []byte, addr netip.AddrPort) (n, oobn int, err error)
 }
 
 var _ OOBCapablePacketConn = &net.UDPConn{}

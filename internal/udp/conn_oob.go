@@ -245,7 +245,7 @@ func (c *oobConn) WritePacket(b []byte, addr net.Addr, packetInfoOOB []byte, gso
 			}
 		}
 	}
-	n, _, err := c.WriteMsgUDP(b, oob, addr.(*net.UDPAddr))
+	n, _, err := c.WriteMsgUDPAddrPort(b, oob, addr.(*net.UDPAddr).AddrPort())
 	return n, err
 }
 
