@@ -323,6 +323,11 @@ func (s *frameSorter) Pop() (protocol.ByteCount, []byte, func()) {
 
 // Close drops all queued data. Data pushed afterwards is ignored.
 func (s *frameSorter) Close() {
+	for _, entry := range s.queue {
+		if entry.DoneCb != nil {
+			entry.DoneCb()
+		}
+	}
 	s.queue = nil
 }
 
