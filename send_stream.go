@@ -323,7 +323,7 @@ func (s *SendStream) canBufferStreamFrame() bool {
 // popStreamFrame returns the next STREAM frame that is supposed to be sent on this stream
 // maxBytes is the maximum length this frame (including frame header) will have.
 // If the stream just became blocked on flow control, it also returns a STREAM_DATA_BLOCKED frame,
-// if both frames fit into maxBytes. Otherwise, it sends the STREAM_DATA_BLOCKED frame in the next packet.
+// if both frames fit into maxBytes. Otherwise, it queues the STREAM_DATA_BLOCKED frame for the next packet.
 func (s *SendStream) popStreamFrame(maxBytes protocol.ByteCount, v protocol.Version) (ackhandler.StreamFrame, ackhandler.Frame, sendState) {
 	s.mutex.Lock()
 	f, blocked, hasMoreData := s.popNewStreamFrameForPacket(maxBytes, v)
@@ -810,6 +810,11 @@ func (s *SendStream) getControlFrame(maxLen protocol.ByteCount, _ monotime.Time,
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 
+	// RFC 9000 Section 3.3: STREAM_DATA_BLOCKED must not be sent after a RESET_STREAM.
+	// It isn't needed after the FIN either. But a RESET_STREAM_AT might still wait for flow control credit.
+	if s.finSent || (s.resetErr != nil && s.writeOffset >= s.reliableOffset()) {
+		s.queuedBlockedFrame = nil
+	}
 	if s.queuedBlockedFrame != nil {
 		if s.queuedBlockedFrame.Length(v) > maxLen {
 			return ackhandler.Frame{}, false, true

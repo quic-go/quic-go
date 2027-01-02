@@ -992,6 +992,31 @@ func TestSendStreamFlowControlBlockedFrameTooLarge(t *testing.T) {
 	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 3}, cf.Frame)
 	_, ok, _ = str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.False(t, ok)
+
+	// a lost frame is not sent again after a RESET_STREAM
+	mockSender.EXPECT().onHasStreamControlFrame(streamID, str).AnyTimes()
+	str.CancelWrite(1337)
+	str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1) // sends the RESET_STREAM frame
+	cf.Handler.OnLost(cf.Frame)
+	_, ok, _ = str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.False(t, ok)
+}
+
+// A STREAM_DATA_BLOCKED frame that doesn't fit into the packet with the FIN is not sent.
+func TestSendStreamFlowControlBlockedFrameAfterFIN(t *testing.T) {
+	const streamID protocol.StreamID = 42
+	mockSender := NewMockStreamSender(gomock.NewController(t))
+	str := newSendStream(context.Background(), streamID, mockSender, newTestStreamFlowControllerWithSendWindow(streamID, 3))
+
+	mockSender.EXPECT().onHasStreamData(streamID, str).Times(2)
+	_, err := str.Write([]byte("foo"))
+	require.NoError(t, err)
+	require.NoError(t, str.Close())
+	mockSender.EXPECT().onHasStreamControlFrame(streamID, str)
+	frame, _, _ := str.popStreamFrame(expectedFrameHeaderLen(streamID, 0)+3, protocol.Version1)
+	require.True(t, frame.Frame.Fin)
+	_, ok, _ := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.False(t, ok)
 }
 
 func TestSendStreamFlowControlBlockedAtZero(t *testing.T) {
@@ -1007,6 +1032,15 @@ func TestSendStreamFlowControlBlockedAtZero(t *testing.T) {
 	require.Nil(t, frame.Frame)
 	require.Equal(t, &wire.StreamDataBlockedFrame{StreamID: streamID, MaximumStreamData: 0}, blocked.Frame)
 	require.Equal(t, sendStateIdle, state)
+
+	// a lost frame is sent again while a RESET_STREAM_AT frame waits for flow control credit
+	mockSender.EXPECT().supportsResetStreamAt().Return(true).AnyTimes()
+	mockSender.EXPECT().onHasStreamControlFrame(streamID, str).Times(2)
+	str.SetReliableBoundary()
+	str.CancelWrite(1337)
+	blocked.Handler.OnLost(blocked.Frame)
+	cf, _, _ := str.getControlFrame(protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.Equal(t, blocked.Frame, cf.Frame)
 }
 
 func TestSendStreamCloseForShutdown(t *testing.T) {
